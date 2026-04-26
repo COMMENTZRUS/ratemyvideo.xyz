@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePrivy } from "@privy-io/react-auth";
 import { hookClipUrl } from "@/lib/rmv/hookClip";
+import { PlatformPanel } from "@/components/PlatformPanel";
 
 async function createServerSession(payload) {
   const res = await fetch("/api/auth/session", {
@@ -80,6 +81,7 @@ function DashboardInner() {
   const [templateSlug, setTemplateSlug] = useState("general");
   const [reviewMode, setReviewMode] = useState("full");
   const [hookSeconds, setHookSeconds] = useState(10);
+  const [audienceJsonText, setAudienceJsonText] = useState("{}");
 
   const [abCampaigns, setAbCampaigns] = useState([]);
   const [abTitle, setAbTitle] = useState("Hook A/B");
@@ -281,6 +283,18 @@ function DashboardInner() {
       flash("error", "Pick a video for this request.");
       return;
     }
+    let audienceJson = {};
+    if (audienceJsonText.trim()) {
+      try {
+        audienceJson = JSON.parse(audienceJsonText);
+        if (audienceJson === null || typeof audienceJson !== "object" || Array.isArray(audienceJson)) {
+          throw new Error("Audience must be a JSON object");
+        }
+      } catch (e) {
+        flash("error", e?.message || "Invalid audience JSON");
+        return;
+      }
+    }
     setSubmittingReq(true);
     flash("", "");
     try {
@@ -295,6 +309,7 @@ function DashboardInner() {
           templateSlug,
           reviewMode,
           hookSeconds: Number(hookSeconds) || 10,
+          audienceJson,
         }),
       });
       if (!res.ok) {
@@ -485,6 +500,7 @@ function DashboardInner() {
         <Link href="/privacy">Privacy</Link>
         <Link href="/terms">Terms</Link>
         <Link href="/admin">Admin</Link>
+        <Link href="/discover">Discover</Link>
       </nav>
 
       <h1>Creator &amp; reviewer hub</h1>
@@ -616,6 +632,16 @@ function DashboardInner() {
                   />
                 </div>
               ) : null}
+              <div className="field">
+                <label htmlFor="aud">Audience descriptor (JSON, optional — e.g. simulated targeting)</label>
+                <textarea
+                  id="aud"
+                  value={audienceJsonText}
+                  onChange={(e) => setAudienceJsonText(e.target.value)}
+                  placeholder='{"age":"25-34","interest":"sports"}'
+                  rows={2}
+                />
+              </div>
               <div className="field">
                 <label htmlFor="goals">Goals / prompt for reviewers</label>
                 <textarea
@@ -926,6 +952,8 @@ function DashboardInner() {
               </div>
             )}
           </section>
+
+          <PlatformPanel flash={flash} videos={videos} myRequests={myRequests} refreshLists={refreshLists} />
         </>
       ) : null}
     </div>

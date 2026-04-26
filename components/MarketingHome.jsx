@@ -69,7 +69,8 @@ function sharedSections() {
 
       <footer className="section footer" id="campaign">
         <p>
-          RateMyVideo · <Link href="/dashboard">Dashboard</Link> · <Link href="/privacy">Privacy</Link> ·{" "}
+          RateMyVideo · <Link href="/dashboard">Dashboard</Link> · <Link href="/discover">Discover</Link> ·{" "}
+          <Link href="/privacy">Privacy</Link> ·{" "}
           <Link href="/terms">Terms</Link> · <Link href="/admin">Admin</Link>
         </p>
       </footer>

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { submitReview, listReviewsForRequest, SCORE_DIMS } from "@/lib/db/repositories";
+import { insertFeedbackProof, dispatchReviewCompletedForRequest } from "@/lib/db/platformRepositories";
+import { buildFeedbackProofPayload, hashFeedbackProof } from "@/lib/rmv/proof";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 
 const scoresSchema = z.object(
@@ -52,5 +54,26 @@ export async function POST(req, context) {
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 400 });
   }
-  return NextResponse.json({ ok: true, reviewCount: result.reviewCount });
+  if (result.reviewId) {
+    const createdAt = new Date().toISOString();
+    const proofPayload = buildFeedbackProofPayload({
+      reviewId: result.reviewId,
+      reviewerUserId: session.userId,
+      body: parsed.body,
+      scores: parsed.scores,
+      keepWatching: parsed.keepWatching,
+      createdAt,
+    });
+    const contentHash = hashFeedbackProof(proofPayload);
+    await insertFeedbackProof({
+      reviewId: result.reviewId,
+      contentHash,
+      attestation: { ...proofPayload, algorithm: "sha256" },
+    });
+    void dispatchReviewCompletedForRequest(id, {
+      reviewId: result.reviewId,
+      reviewCount: result.reviewCount,
+    });
+  }
+  return NextResponse.json({ ok: true, reviewCount: result.reviewCount, reviewId: result.reviewId });
 }

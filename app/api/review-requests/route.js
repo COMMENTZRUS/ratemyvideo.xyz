@@ -17,6 +17,7 @@ const postSchema = z.object({
   templateSlug: z.string().max(64).optional().default("general"),
   reviewMode: z.enum(["full", "hook"]).optional().default("full"),
   hookSeconds: z.coerce.number().int().min(3).max(120).optional().default(10),
+  audienceJson: z.record(z.string(), z.any()).optional().default({}),
 });
 
 export async function GET(req) {
@@ -72,6 +73,7 @@ export async function POST(req) {
     templateSlug: body.templateSlug,
     reviewMode: body.reviewMode,
     hookSeconds: body.hookSeconds,
+    audienceJson: body.audienceJson,
   });
   return NextResponse.json({ request });
 }
