@@ -14,6 +14,9 @@ const postSchema = z.object({
   videoId: z.string().min(1),
   goals: z.string().max(8000).optional().default(""),
   reviewerTarget: z.coerce.number().int().min(1).max(500).optional().default(10),
+  templateSlug: z.string().max(64).optional().default("general"),
+  reviewMode: z.enum(["full", "hook"]).optional().default("full"),
+  hookSeconds: z.coerce.number().int().min(3).max(120).optional().default(10),
 });
 
 export async function GET(req) {
@@ -66,6 +69,9 @@ export async function POST(req) {
     videoId: body.videoId,
     goals: body.goals,
     reviewerTarget: body.reviewerTarget,
+    templateSlug: body.templateSlug,
+    reviewMode: body.reviewMode,
+    hookSeconds: body.hookSeconds,
   });
   return NextResponse.json({ request });
 }

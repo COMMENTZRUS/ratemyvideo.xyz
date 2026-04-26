@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
-import { submitReview, listReviewsForRequest } from "@/lib/db/repositories";
+import { submitReview, listReviewsForRequest, SCORE_DIMS } from "@/lib/db/repositories";
 import { checkRateLimit } from "@/lib/security/rateLimit";
+
+const scoresSchema = z.object(
+  Object.fromEntries(SCORE_DIMS.map((d) => [d, z.number().int().min(1).max(5)])),
+);
 
 const postSchema = z.object({
   body: z.string().min(10).max(12000),
+  scores: scoresSchema.optional(),
+  keepWatching: z.enum(["yes", "maybe", "no"]).optional().default("maybe"),
 });
 
 export async function GET(req, context) {
@@ -40,6 +46,8 @@ export async function POST(req, context) {
     requestId: id,
     reviewerUserId: session.userId,
     body: parsed.body,
+    scores: parsed.scores,
+    keepWatching: parsed.keepWatching,
   });
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 400 });

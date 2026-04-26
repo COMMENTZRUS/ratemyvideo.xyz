@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePrivy } from "@privy-io/react-auth";
+import { hookClipUrl } from "@/lib/rmv/hookClip";
 
 async function createServerSession(payload) {
   const res = await fetch("/api/auth/session", {
@@ -17,8 +18,31 @@ async function createServerSession(payload) {
   }
 }
 
+const SCORE_KEYS = ["hook", "pacing", "clarity", "emotion", "conversion"];
+
+const SCORE_LABELS = {
+  hook: "Hook",
+  pacing: "Pacing",
+  clarity: "Clarity",
+  emotion: "Emotion",
+  conversion: "Conversion / CTA",
+};
+
+function defaultScores() {
+  return Object.fromEntries(SCORE_KEYS.map((k) => [k, 3]));
+}
+
 function pickVideoUrl(row) {
   return row.video_blob_url || row.blob_url || row.blobUrl || "";
+}
+
+function pickPlayableUrl(row) {
+  const url = pickVideoUrl(row);
+  if (!url) return "";
+  const mode = row.review_mode || row.reviewMode || "full";
+  const sec = row.hook_seconds ?? row.hookSeconds ?? 10;
+  if (mode === "hook") return hookClipUrl(url, sec);
+  return url;
 }
 
 export function DashboardClient() {
@@ -52,8 +76,27 @@ function DashboardInner() {
   const [goals, setGoals] = useState("");
   const [reviewerTarget, setReviewerTarget] = useState(10);
   const [submittingReq, setSubmittingReq] = useState(false);
+  const [templates, setTemplates] = useState([]);
+  const [templateSlug, setTemplateSlug] = useState("general");
+  const [reviewMode, setReviewMode] = useState("full");
+  const [hookSeconds, setHookSeconds] = useState(10);
 
+  const [abCampaigns, setAbCampaigns] = useState([]);
+  const [abTitle, setAbTitle] = useState("Hook A/B");
+  const [abVideoA, setAbVideoA] = useState("");
+  const [abVideoB, setAbVideoB] = useState("");
+  const [abLabelA, setAbLabelA] = useState("A");
+  const [abLabelB, setAbLabelB] = useState("B");
+  const [abGoals, setAbGoals] = useState("");
+  const [submittingAb, setSubmittingAb] = useState(false);
+
+  const [reviewerProfile, setReviewerProfile] = useState(null);
   const [reviewBodies, setReviewBodies] = useState({});
+  const [scoresByReq, setScoresByReq] = useState({});
+  const [keepByReq, setKeepByReq] = useState({});
+  const [summaryJson, setSummaryJson] = useState("");
+  const [benchmarkJson, setBenchmarkJson] = useState("");
+  const [loadingInsight, setLoadingInsight] = useState("");
   const [submittingReviewId, setSubmittingReviewId] = useState("");
   const [expandedRequestId, setExpandedRequestId] = useState("");
   const [expandedReviews, setExpandedReviews] = useState([]);
@@ -82,12 +125,18 @@ function DashboardInner() {
       setVideos([]);
       setMyRequests([]);
       setOpenRequests([]);
+      setTemplates([]);
+      setReviewerProfile(null);
+      setAbCampaigns([]);
       return;
     }
-    const [vRes, mineRes, openRes] = await Promise.all([
+    const [vRes, mineRes, openRes, tplRes, profRes, abRes] = await Promise.all([
       fetch("/api/videos", { credentials: "include" }),
       fetch("/api/review-requests?scope=mine", { credentials: "include" }),
       fetch("/api/review-requests?scope=open", { credentials: "include" }),
+      fetch("/api/review-templates", { credentials: "include" }),
+      fetch("/api/reviewer-profile", { credentials: "include" }),
+      fetch("/api/ab-campaigns", { credentials: "include" }),
     ]);
     if (vRes.ok) {
       const j = await vRes.json();
@@ -100,6 +149,18 @@ function DashboardInner() {
     if (openRes.ok) {
       const j = await openRes.json();
       setOpenRequests(j.requests || []);
+    }
+    if (tplRes.ok) {
+      const j = await tplRes.json();
+      setTemplates(j.templates || []);
+    }
+    if (profRes.ok) {
+      const j = await profRes.json();
+      setReviewerProfile(j.profile);
+    }
+    if (abRes.ok) {
+      const j = await abRes.json();
+      setAbCampaigns(j.campaigns || []);
     }
   }, [loadSession]);
 
@@ -231,6 +292,9 @@ function DashboardInner() {
           videoId: reqVideoId,
           goals: goals.trim(),
           reviewerTarget: Number(reviewerTarget) || 10,
+          templateSlug,
+          reviewMode,
+          hookSeconds: Number(hookSeconds) || 10,
         }),
       });
       if (!res.ok) {
@@ -247,12 +311,21 @@ function DashboardInner() {
     }
   }
 
+  function setScoreForRequest(requestId, key, val) {
+    setScoresByReq((prev) => ({
+      ...prev,
+      [requestId]: { ...defaultScores(), ...prev[requestId], [key]: Number(val) },
+    }));
+  }
+
   async function submitReview(requestId) {
     const body = (reviewBodies[requestId] || "").trim();
     if (body.length < 10) {
       flash("error", "Review must be at least 10 characters.");
       return;
     }
+    const scores = { ...defaultScores(), ...scoresByReq[requestId] };
+    const keepWatching = keepByReq[requestId] || "maybe";
     setSubmittingReviewId(requestId);
     flash("", "");
     try {
@@ -260,7 +333,7 @@ function DashboardInner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({ body, scores, keepWatching }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Submit failed");
@@ -271,6 +344,44 @@ function DashboardInner() {
       flash("error", err?.message || "Could not submit review");
     } finally {
       setSubmittingReviewId("");
+    }
+  }
+
+  async function createAbCampaignSubmit(e) {
+    e.preventDefault();
+    if (!abVideoA || !abVideoB || abVideoA === abVideoB) {
+      flash("error", "Pick two different videos for A/B.");
+      return;
+    }
+    setSubmittingAb(true);
+    flash("", "");
+    try {
+      const res = await fetch("/api/ab-campaigns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          title: abTitle.trim() || "A/B test",
+          goals: abGoals.trim(),
+          reviewerTarget: Number(reviewerTarget) || 10,
+          templateSlug,
+          reviewMode,
+          hookSeconds: Number(hookSeconds) || 10,
+          variants: [
+            { videoId: abVideoA, label: abLabelA.trim() || "A" },
+            { videoId: abVideoB, label: abLabelB.trim() || "B" },
+          ],
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "A/B create failed");
+      setAbGoals("");
+      await refreshLists();
+      flash("ok", `A/B campaign created (${j.campaignId}). Each variant has its own review request.`);
+    } catch (err) {
+      flash("error", err?.message || "Could not create A/B campaign");
+    } finally {
+      setSubmittingAb(false);
     }
   }
 
@@ -297,6 +408,8 @@ function DashboardInner() {
     if (expandedRequestId === requestId) {
       setExpandedRequestId("");
       setExpandedReviews([]);
+      setSummaryJson("");
+      setBenchmarkJson("");
       return;
     }
     const res = await fetch(`/api/review-requests/${requestId}/reviews`, { credentials: "include" });
@@ -307,6 +420,53 @@ function DashboardInner() {
     const data = await res.json();
     setExpandedRequestId(requestId);
     setExpandedReviews(data.reviews || []);
+    setSummaryJson("");
+    setBenchmarkJson("");
+  }
+
+  async function loadSummary(requestId) {
+    setLoadingInsight("summary");
+    flash("", "");
+    try {
+      const res = await fetch(`/api/review-requests/${requestId}/summary`, { credentials: "include" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "Summary failed");
+      setSummaryJson(JSON.stringify(j.summary, null, 2));
+    } catch (e) {
+      flash("error", e?.message || "Summary failed");
+    } finally {
+      setLoadingInsight("");
+    }
+  }
+
+  async function loadBenchmark(requestId) {
+    setLoadingInsight("benchmark");
+    flash("", "");
+    try {
+      const res = await fetch(`/api/review-requests/${requestId}/benchmark`, { credentials: "include" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "Benchmark failed");
+      setBenchmarkJson(JSON.stringify(j, null, 2));
+    } catch (e) {
+      flash("error", e?.message || "Benchmark failed");
+    } finally {
+      setLoadingInsight("");
+    }
+  }
+
+  async function loadAbInsight(campaignId) {
+    setLoadingInsight("ab");
+    flash("", "");
+    try {
+      const res = await fetch(`/api/ab-campaigns/${campaignId}`, { credentials: "include" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "Insight failed");
+      flash("ok", j.suggestedWinner ? `Suggested winner: ${j.suggestedWinner.label}` : "Not enough scored reviews yet to call a winner.");
+    } catch (e) {
+      flash("error", e?.message || "Insight failed");
+    } finally {
+      setLoadingInsight("");
+    }
   }
 
   if (loading) {
@@ -345,6 +505,12 @@ function DashboardInner() {
             <p>
               Logged in as <strong>{sessionUser.email || sessionUser.privyUserId}</strong>
             </p>
+            {reviewerProfile ? (
+              <p className="muted" style={{ marginTop: "0.35rem" }}>
+                Reviewer stats: {reviewerProfile.reviews_completed ?? 0} reviews completed · credibility{" "}
+                {Number(reviewerProfile.credibility_score ?? 0).toFixed(1)} / 99
+              </p>
+            ) : null}
             <button type="button" className="btn btn-secondary" onClick={logout}>
               Logout
             </button>
@@ -396,6 +562,61 @@ function DashboardInner() {
                 </select>
               </div>
               <div className="field">
+                <label htmlFor="tpl">Review template</label>
+                <select id="tpl" value={templateSlug} onChange={(e) => setTemplateSlug(e.target.value)}>
+                  {templates.length === 0 ? (
+                    <option value="general">General (loading templates…)</option>
+                  ) : (
+                    templates.map((t) => (
+                      <option key={t.slug} value={t.slug}>
+                        {t.name} ({t.category})
+                      </option>
+                    ))
+                  )}
+                </select>
+                {templates.find((t) => t.slug === templateSlug)?.dropoff_prompt ? (
+                  <p className="muted" style={{ marginTop: "0.35rem", fontSize: "0.9rem" }}>
+                    Drop-off prompt: {templates.find((t) => t.slug === templateSlug).dropoff_prompt}
+                  </p>
+                ) : null}
+              </div>
+              <div className="field">
+                <span>Review mode</span>
+                <div style={{ display: "flex", gap: "1rem", marginTop: "0.25rem" }}>
+                  <label>
+                    <input
+                      type="radio"
+                      name="reviewMode"
+                      checked={reviewMode === "full"}
+                      onChange={() => setReviewMode("full")}
+                    />{" "}
+                    Full video
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name="reviewMode"
+                      checked={reviewMode === "hook"}
+                      onChange={() => setReviewMode("hook")}
+                    />{" "}
+                    Hook only (first seconds)
+                  </label>
+                </div>
+              </div>
+              {reviewMode === "hook" ? (
+                <div className="field">
+                  <label htmlFor="hs">Hook length (seconds, 3–120)</label>
+                  <input
+                    id="hs"
+                    type="number"
+                    min={3}
+                    max={120}
+                    value={hookSeconds}
+                    onChange={(e) => setHookSeconds(e.target.value)}
+                  />
+                </div>
+              ) : null}
+              <div className="field">
                 <label htmlFor="goals">Goals / prompt for reviewers</label>
                 <textarea
                   id="goals"
@@ -422,6 +643,79 @@ function DashboardInner() {
           </section>
 
           <section className="panel">
+            <h2>3b. A/B video test (two variants)</h2>
+            <p className="muted">
+              Creates one campaign and two parallel review requests (same goals, template, and reviewer target per
+              variant). Compare results in “Your review requests” and use “Winner preview” below.
+            </p>
+            <form onSubmit={createAbCampaignSubmit}>
+              <div className="field">
+                <label htmlFor="abt">Campaign title</label>
+                <input id="abt" value={abTitle} onChange={(e) => setAbTitle(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="aba">Variant A — video</label>
+                <select id="aba" value={abVideoA} onChange={(e) => setAbVideoA(e.target.value)}>
+                  <option value="">Select video</option>
+                  {videos.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="abala">Variant A label</label>
+                <input id="abala" value={abLabelA} onChange={(e) => setAbLabelA(e.target.value)} maxLength={32} />
+              </div>
+              <div className="field">
+                <label htmlFor="abb">Variant B — video</label>
+                <select id="abb" value={abVideoB} onChange={(e) => setAbVideoB(e.target.value)}>
+                  <option value="">Select video</option>
+                  {videos.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="ablb">Variant B label</label>
+                <input id="ablb" value={abLabelB} onChange={(e) => setAbLabelB(e.target.value)} maxLength={32} />
+              </div>
+              <div className="field">
+                <label htmlFor="abg">Goals (shared across variants)</label>
+                <textarea id="abg" value={abGoals} onChange={(e) => setAbGoals(e.target.value)} />
+              </div>
+              <button className="btn btn-primary" type="submit" disabled={submittingAb}>
+                {submittingAb ? "Creating…" : "Create A/B campaign"}
+              </button>
+            </form>
+            {abCampaigns.length > 0 ? (
+              <div style={{ marginTop: "1rem" }}>
+                <h3 style={{ fontSize: "0.95rem" }}>Your A/B campaigns</h3>
+                <ul>
+                  {abCampaigns.map((c) => (
+                    <li key={c.id} style={{ marginBottom: "0.5rem" }}>
+                      <strong>{c.title}</strong>{" "}
+                      <button type="button" className="btn btn-secondary" onClick={() => loadAbInsight(c.id)}>
+                        Winner preview
+                      </button>
+                      <div className="muted" style={{ fontSize: "0.85rem" }}>
+                        {(c.variants || []).map((v) => (
+                          <span key={v.id || v.review_request_id} style={{ marginRight: "0.75rem" }}>
+                            {v.label}: request {v.review_request_id || v.reviewRequestId}
+                          </span>
+                        ))}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </section>
+
+          <section className="panel">
             <h2>4. Your review requests</h2>
             {myRequests.length === 0 ? (
               <p className="muted">None yet.</p>
@@ -431,6 +725,9 @@ function DashboardInner() {
                   <thead>
                     <tr>
                       <th>Video</th>
+                      <th>Template</th>
+                      <th>Mode</th>
+                      <th>A/B</th>
                       <th>Status</th>
                       <th>Progress</th>
                       <th>Goals</th>
@@ -441,6 +738,14 @@ function DashboardInner() {
                     {myRequests.map((r) => (
                       <tr key={r.id}>
                         <td>{r.video_title}</td>
+                        <td>{r.template_slug || r.templateSlug || "—"}</td>
+                        <td>
+                          {r.review_mode || r.reviewMode || "full"}
+                          {(r.review_mode || r.reviewMode) === "hook"
+                            ? ` (${r.hook_seconds ?? r.hookSeconds ?? 10}s)`
+                            : ""}
+                        </td>
+                        <td>{r.ab_label || r.abLabel || "—"}</td>
                         <td>{r.status}</td>
                         <td>
                           {r.review_count ?? 0} / {r.reviewer_target ?? r.reviewerTarget}
@@ -458,6 +763,30 @@ function DashboardInner() {
                 {expandedRequestId ? (
                   <div style={{ marginTop: "0.75rem" }}>
                     <h3 style={{ fontSize: "0.95rem" }}>Reviews</h3>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.5rem" }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={!!loadingInsight}
+                        onClick={() => loadSummary(expandedRequestId)}
+                      >
+                        {loadingInsight === "summary" ? "Summarizing…" : "AI summary (top issues / strengths)"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={!!loadingInsight}
+                        onClick={() => loadBenchmark(expandedRequestId)}
+                      >
+                        {loadingInsight === "benchmark" ? "Loading…" : "Benchmark (illustrative %)"}
+                      </button>
+                    </div>
+                    {summaryJson ? (
+                      <pre style={{ fontSize: "0.8rem", overflow: "auto", maxHeight: 240 }}>{summaryJson}</pre>
+                    ) : null}
+                    {benchmarkJson ? (
+                      <pre style={{ fontSize: "0.8rem", overflow: "auto", maxHeight: 200 }}>{benchmarkJson}</pre>
+                    ) : null}
                     {expandedReviews.length === 0 ? (
                       <p className="muted">No reviews yet.</p>
                     ) : (
@@ -465,6 +794,14 @@ function DashboardInner() {
                         {expandedReviews.map((rev) => (
                           <li key={rev.id} style={{ marginBottom: "0.6rem" }}>
                             <span className="muted">{rev.reviewer_email || rev.reviewer_user_id}</span>
+                            {rev.keep_watching ? (
+                              <span className="muted"> · keep watching: {rev.keep_watching}</span>
+                            ) : null}
+                            {rev.scores && Object.keys(rev.scores).length > 0 ? (
+                              <div className="muted" style={{ fontSize: "0.85rem" }}>
+                                Scores: {JSON.stringify(rev.scores)}
+                              </div>
+                            ) : null}
                             <div>{rev.body}</div>
                           </li>
                         ))}
@@ -494,10 +831,18 @@ function DashboardInner() {
                   </thead>
                   <tbody>
                     {openRequests.map((r) => {
-                      const url = pickVideoUrl(r);
+                      const url = pickPlayableUrl(r);
+                      const tpl = r.template_slug || r.templateSlug;
                       return (
                         <tr key={r.id}>
-                          <td>{r.video_title}</td>
+                          <td>
+                            {r.video_title}
+                            {tpl ? (
+                              <div className="muted" style={{ fontSize: "0.8rem" }}>
+                                {tpl} · {(r.review_mode || r.reviewMode) === "hook" ? "hook test" : "full"}
+                              </div>
+                            ) : null}
+                          </td>
                           <td>
                             {url ? (
                               <a href={url} target="_blank" rel="noreferrer">
@@ -512,8 +857,40 @@ function DashboardInner() {
                             {r.review_count ?? 0} / {r.reviewer_target ?? r.reviewerTarget}
                           </td>
                           <td>
+                            <div className="muted" style={{ fontSize: "0.8rem", marginBottom: 4 }}>
+                              Would you keep watching?
+                            </div>
+                            <select
+                              value={keepByReq[r.id] || "maybe"}
+                              onChange={(e) =>
+                                setKeepByReq((prev) => ({ ...prev, [r.id]: e.target.value }))
+                              }
+                              style={{ marginBottom: 8, maxWidth: 320 }}
+                            >
+                              <option value="yes">Yes</option>
+                              <option value="maybe">Maybe</option>
+                              <option value="no">No</option>
+                            </select>
+                            <div className="muted" style={{ fontSize: "0.8rem", marginBottom: 4 }}>
+                              Weighted scores (1–5)
+                            </div>
+                            <div style={{ display: "grid", gap: 6, maxWidth: 320 }}>
+                              {SCORE_KEYS.map((k) => (
+                                <label key={k} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                  <span style={{ flex: "0 0 7rem", fontSize: "0.85rem" }}>{SCORE_LABELS[k]}</span>
+                                  <input
+                                    type="range"
+                                    min={1}
+                                    max={5}
+                                    value={scoresByReq[r.id]?.[k] ?? 3}
+                                    onChange={(e) => setScoreForRequest(r.id, k, e.target.value)}
+                                  />
+                                  <span style={{ width: "1.25rem" }}>{scoresByReq[r.id]?.[k] ?? 3}</span>
+                                </label>
+                              ))}
+                            </div>
                             <textarea
-                              style={{ minHeight: 72, width: "100%", maxWidth: 320 }}
+                              style={{ minHeight: 72, width: "100%", maxWidth: 320, marginTop: 8 }}
                               value={reviewBodies[r.id] || ""}
                               onChange={(e) =>
                                 setReviewBodies((prev) => ({
