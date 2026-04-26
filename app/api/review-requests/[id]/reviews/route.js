@@ -1,0 +1,48 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getSession } from "@/lib/auth/session";
+import { submitReview, listReviewsForRequest } from "@/lib/db/repositories";
+import { checkRateLimit } from "@/lib/security/rateLimit";
+
+const postSchema = z.object({
+  body: z.string().min(10).max(12000),
+});
+
+export async function GET(req, context) {
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  if (!checkRateLimit(`rmv_rev_get:${ip}`, 120, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+  const { id } = await context.params;
+  const session = await getSession();
+  if (!session?.userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const rows = await listReviewsForRequest(id, session.userId);
+  if (rows === null) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+  return NextResponse.json({ reviews: rows });
+}
+
+export async function POST(req, context) {
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  if (!checkRateLimit(`rmv_rev_post:${ip}`, 80, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+  const { id } = await context.params;
+  const session = await getSession();
+  if (!session?.userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const parsed = postSchema.parse(await req.json());
+  const result = await submitReview({
+    requestId: id,
+    reviewerUserId: session.userId,
+    body: parsed.body,
+  });
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error }, { status: 400 });
+  }
+  return NextResponse.json({ ok: true, reviewCount: result.reviewCount });
+}
