@@ -14,6 +14,7 @@ export async function GET() {
 
   return NextResponse.json({
     ok: true,
+    stack: "nextjs",
     service: "ratemyvideo-xyz",
     hasDatabase: hasDatabase(),
     warnings,

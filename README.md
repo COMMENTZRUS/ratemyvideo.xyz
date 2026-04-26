@@ -2,6 +2,18 @@
 
 Next.js app: marketing site plus a **dashboard** for **Privy login**, **Vercel Blob video uploads**, **review requests**, and **peer reviews** (same Privy app as Streamy works fine).
 
+## If the live site looks blank or wrong
+
+This repo deploys **Next.js** (App Router). A correct deployment always serves **`GET /api/health`** as JSON with `"stack":"nextjs"`.
+
+1. **Check what you are actually hitting** (PowerShell):  
+   `(Invoke-WebRequest "https://YOUR-DOMAIN/" -UseBasicParsing).Content`  
+   - If you see `<div id="root"></div>` and `/assets/index-*.js`, that is a **Vite (or other) SPA**, not this Next app — your **custom domain is attached to the wrong Vercel project** (or wrong Cloudflare origin).
+2. In **Vercel → the project that builds *this* Git repo** → **Settings → Domains**: add `ratemyvideo.xyz` / `www` here, and **remove the same domain** from any other project (e.g. an old Vite scaffold also named `ratemyvideo-xyz`).
+3. Until DNS is fixed, use the **`*.vercel.app`** preview/production URL from the **correct** project — you should see the marketing hero, links, and `GET /api/health` returning JSON.
+
+Wrong project symptoms: HTML title `ratemyvideo-xyz`, empty `#root`, **404 on `/api/health`**. This Next app uses `<main class="site">` on `/` and **200 + JSON** on `/api/health`.
+
 ## Quick start
 
 ```bash
