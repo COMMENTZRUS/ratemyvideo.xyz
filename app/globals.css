@@ -1,7 +1,17 @@
+html {
+  color-scheme: dark;
+}
+
 body {
   margin: 0;
   font-family: Inter, "Segoe UI", Tahoma, sans-serif;
   background: #050816;
+  color: #e5e7eb;
+  min-height: 100vh;
+}
+
+body p {
+  line-height: 1.55;
 }
 
 .site {
@@ -50,6 +60,17 @@ h2 {
   gap: 0.7rem;
   flex-wrap: wrap;
   align-items: center;
+}
+
+.home-privy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.home-privy-actions .auth-status {
+  margin: 0;
 }
 
 .auth-status {

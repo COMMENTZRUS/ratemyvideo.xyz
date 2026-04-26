@@ -1,5 +1,6 @@
-import { MarketingHome } from "@/components/MarketingHome";
+import { LandingPage } from "@/components/LandingPage";
 
 export default function HomePage() {
-  return <MarketingHome />;
+  const hasPrivy = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
+  return <LandingPage hasPrivy={hasPrivy} />;
 }
