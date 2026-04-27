@@ -503,7 +503,7 @@ function DashboardInner() {
         <Link href="/discover">Discover</Link>
       </nav>
 
-      <h1>Creator &amp; reviewer hub</h1>
+      <h1>creator + reviewer studio</h1>
 
       {msg.text ? <p className={`msg ${msg.type}`}>{msg.text}</p> : null}
 

@@ -6,26 +6,35 @@ export function LandingPage({ hasPrivy }) {
   return (
     <main className="site">
       <nav className="nav-top">
-        <Link href="/dashboard">Dashboard — upload &amp; requests</Link>
+        <span className="muted">ratemyvideo.xyz</span>
+        <div style={{ display: "flex", gap: "0.7rem", flexWrap: "wrap" }}>
+          <Link href="/discover">discover</Link>
+          <Link href="/dashboard">dashboard</Link>
+        </div>
       </nav>
 
       <header className="hero section">
-        <p className="eyebrow">RateMyVideo.xyz</p>
-        <h1>Pay real reviewers. Get real feedback. Before you publish.</h1>
+        <p className="eyebrow">calm feedback, sharp decisions</p>
+        <h1>test videos before you publish.</h1>
         <p className="lede">
-          Upload your video, open a reviewer request, and collect structured feedback from other logged-in users.
-          {hasPrivy ? " Built with Privy and Vercel Blob." : ""}
+          A lighter, faster feedback loop for creators and brands. Upload your cut, collect structured notes, compare
+          variants, and decide what to ship.
+        </p>
+        <p className="muted" style={{ marginTop: "-0.35rem", marginBottom: "0.9rem" }}>
+          built for ad creatives, short-form teams, trailer editors, and founders shipping content weekly
         </p>
         <div className="cta-row">
           <Link className="btn btn-primary" href="/dashboard">
-            Go to dashboard
+            start reviewing
+          </Link>
+          <Link className="btn btn-secondary" href="/discover">
+            browse discover
           </Link>
           {hasPrivy ? (
             <HomePrivyActions />
           ) : (
             <p className="auth-status" style={{ margin: 0 }}>
-              Set <code style={{ fontSize: "0.85em" }}>NEXT_PUBLIC_PRIVY_APP_ID</code> on Vercel to enable Privy login
-              here.
+              set <code style={{ fontSize: "0.85em" }}>NEXT_PUBLIC_PRIVY_APP_ID</code> on Vercel to enable Privy login.
             </p>
           )}
         </div>
