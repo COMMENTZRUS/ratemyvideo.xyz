@@ -14,9 +14,18 @@ export function PlatformPanel({ flash, videos, myRequests, refreshLists }) {
   const [liveMsg, setLiveMsg] = useState("");
   const [liveFeed, setLiveFeed] = useState("");
   const [bountyCents, setBountyCents] = useState(50000);
+  const [fundRail, setFundRail] = useState("solana_privy");
+  const [fundTxRef, setFundTxRef] = useState("");
   const [bidCents, setBidCents] = useState(1000);
   const [predQuestion, setPredQuestion] = useState("Will this outperform median engagement?");
   const [marketId, setMarketId] = useState("");
+  const [kycStatus, setKycStatus] = useState("not_started");
+  const [kycProvider, setKycProvider] = useState("mock");
+  const [kycUrl, setKycUrl] = useState("");
+  const [payoutRail, setPayoutRail] = useState("solana_privy");
+  const [payoutHandle, setPayoutHandle] = useState("");
+  const [payoutAccounts, setPayoutAccounts] = useState([]);
+  const [ledgerPreview, setLedgerPreview] = useState("");
   const [ttTitle, setTtTitle] = useState("Thumbnail test");
   const [ttAUrl, setTtAUrl] = useState("https://");
   const [ttAHead, setTtAHead] = useState("Title A");
@@ -34,6 +43,24 @@ export function PlatformPanel({ flash, videos, myRequests, refreshLists }) {
   useEffect(() => {
     loadProfile();
   }, [loadProfile]);
+
+  useEffect(() => {
+    (async () => {
+      const [kRes, pRes] = await Promise.all([
+        fetch("/api/kyc/status", { credentials: "include" }),
+        fetch("/api/payout-accounts", { credentials: "include" }),
+      ]);
+      if (kRes.ok) {
+        const kj = await kRes.json();
+        setKycStatus(kj.kyc?.status || "not_started");
+        setKycProvider(kj.kyc?.provider || "mock");
+      }
+      if (pRes.ok) {
+        const pj = await pRes.json();
+        setPayoutAccounts(pj.accounts || []);
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     if (myRequests?.[0]?.id && !platformReqId) setPlatformReqId(myRequests[0].id);
@@ -134,6 +161,65 @@ export function PlatformPanel({ flash, videos, myRequests, refreshLists }) {
     });
     const j = await res.json().catch(() => ({}));
     flash(res.ok ? "ok" : "error", res.ok ? "Bounty recorded (off-chain)." : j.error || "Failed");
+  }
+
+  async function startKyc() {
+    flash("", "");
+    const res = await fetch("/api/kyc/start", { method: "POST", credentials: "include" });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) return flash("error", j.error || "KYC start failed");
+    setKycStatus(j.status || "pending");
+    setKycProvider(j.provider || "mock");
+    setKycUrl(j.providerUrl || "");
+    flash("ok", `KYC status: ${j.status || "pending"}`);
+  }
+
+  async function addPayout() {
+    flash("", "");
+    const res = await fetch("/api/payout-accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ rail: payoutRail, handle: payoutHandle, isDefault: true }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) return flash("error", j.error || "Payout account failed");
+    const listRes = await fetch("/api/payout-accounts", { credentials: "include" });
+    const listJ = await listRes.json().catch(() => ({}));
+    setPayoutAccounts(listJ.accounts || []);
+    setPayoutHandle("");
+    flash("ok", "Payout account saved.");
+  }
+
+  async function fundBountyEscrow() {
+    if (!platformReqId) return;
+    flash("", "");
+    const res = await fetch(`/api/review-requests/${platformReqId}/bounty/fund`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ rail: fundRail, txRef: fundTxRef }),
+    });
+    const j = await res.json().catch(() => ({}));
+    flash(res.ok ? "ok" : "error", res.ok ? "Escrow funded in ledger." : j.error || "Fund failed");
+  }
+
+  async function settleBountyNow() {
+    if (!platformReqId) return;
+    flash("", "");
+    const res = await fetch(`/api/review-requests/${platformReqId}/bounty/settle`, {
+      method: "POST",
+      credentials: "include",
+    });
+    const j = await res.json().catch(() => ({}));
+    flash(res.ok ? "ok" : "error", res.ok ? `Settled winners: ${j.winnerCount || 0}` : j.error || "Settle failed");
+  }
+
+  async function loadLedger() {
+    const res = await fetch("/api/wallet-ledger?limit=20", { credentials: "include" });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) return flash("error", j.error || "Ledger fetch failed");
+    setLedgerPreview(JSON.stringify(j.entries || [], null, 2));
   }
 
   async function postBid() {
@@ -286,6 +372,45 @@ export function PlatformPanel({ flash, videos, myRequests, refreshLists }) {
       </details>
 
       <details style={{ marginTop: "0.75rem" }}>
+        <summary>KYC + payout rails (Solana / Privy / Stripe)</summary>
+        <p className="muted">
+          KYC required before funding or settling bounties. Choose payout accounts for reviewer rewards.
+        </p>
+        <div className="field">
+          <label>KYC status</label>
+          <input value={`${kycStatus} (${kycProvider})`} readOnly />
+        </div>
+        <button type="button" className="btn btn-secondary" onClick={startKyc}>
+          Start / refresh KYC
+        </button>
+        {kycUrl ? (
+          <a className="btn btn-secondary" href={kycUrl} target="_blank" rel="noreferrer" style={{ marginLeft: 8 }}>
+            Open KYC provider
+          </a>
+        ) : null}
+
+        <div className="field" style={{ marginTop: 10 }}>
+          <label>Payout rail</label>
+          <select value={payoutRail} onChange={(e) => setPayoutRail(e.target.value)}>
+            <option value="solana_privy">Solana via Privy wallet</option>
+            <option value="stripe">Stripe destination</option>
+          </select>
+        </div>
+        <div className="field">
+          <label>Payout handle (wallet address or Stripe destination id)</label>
+          <input value={payoutHandle} onChange={(e) => setPayoutHandle(e.target.value)} />
+        </div>
+        <button type="button" className="btn btn-secondary" onClick={addPayout}>
+          Save payout account
+        </button>
+        {payoutAccounts.length ? (
+          <pre style={{ marginTop: 8, fontSize: "0.75rem", maxHeight: 180, overflow: "auto" }}>
+            {JSON.stringify(payoutAccounts, null, 2)}
+          </pre>
+        ) : null}
+      </details>
+
+      <details style={{ marginTop: "0.75rem" }}>
         <summary>Market stubs (bounty, auction, prediction)</summary>
         <div className="field">
           <label>Bounty amount (cents, recorded only)</label>
@@ -294,6 +419,29 @@ export function PlatformPanel({ flash, videos, myRequests, refreshLists }) {
         <button type="button" className="btn btn-secondary" onClick={postBounty}>
           Post bounty
         </button>
+        <div className="field" style={{ marginTop: 8 }}>
+          <label>Escrow funding rail</label>
+          <select value={fundRail} onChange={(e) => setFundRail(e.target.value)}>
+            <option value="solana_privy">Solana via Privy</option>
+            <option value="stripe">Stripe</option>
+          </select>
+        </div>
+        <div className="field">
+          <label>Funding reference (tx id / payment id)</label>
+          <input value={fundTxRef} onChange={(e) => setFundTxRef(e.target.value)} placeholder="optional" />
+        </div>
+        <button type="button" className="btn btn-secondary" onClick={fundBountyEscrow}>
+          Fund bounty escrow
+        </button>
+        <button type="button" className="btn btn-secondary" style={{ marginLeft: 8 }} onClick={settleBountyNow}>
+          Settle bounty now
+        </button>
+        <button type="button" className="btn btn-secondary" style={{ marginLeft: 8 }} onClick={loadLedger}>
+          Load ledger
+        </button>
+        {ledgerPreview ? (
+          <pre style={{ marginTop: 8, fontSize: "0.75rem", maxHeight: 180, overflow: "auto" }}>{ledgerPreview}</pre>
+        ) : null}
         <div className="field" style={{ marginTop: 8 }}>
           <label>Auction bid (cents)</label>
           <input type="number" value={bidCents} onChange={(e) => setBidCents(Number(e.target.value) || 0)} />

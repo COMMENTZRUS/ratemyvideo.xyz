@@ -11,6 +11,10 @@ export async function GET() {
       "thumbnail_title_tests",
       "bounties_auctions_subscriptions_stubs",
       "stakes_nfts_prediction_stubs",
+      "kyc_status_and_start",
+      "payout_accounts",
+      "wallet_ledger",
+      "bounty_fund_and_settle",
       "proof_of_feedback_hash",
       "live_poll_chat",
       "creator_reviewer_dm",
@@ -23,11 +27,13 @@ export async function GET() {
       "discover_feed",
     ],
     not_wired: [
-      "on_chain_escrow",
-      "privy_token_payouts",
+      "solana_on_chain_program_verification",
+      "privy_solana_transfer_execution",
+      "stripe_connect_transfer_execution",
+      "kyc_webhook_callbacks",
       "websocket_realtime",
       "ml_spam_classifier",
-      "verified_expert_kyc",
+      "full_verified_expert_manual_review",
     ],
   });
 }
