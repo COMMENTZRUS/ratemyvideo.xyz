@@ -10,11 +10,23 @@ body {
   margin: 0;
   font-family: "Inter", "Avenir Next", "Segoe UI", sans-serif;
   color: #1f2a32;
-  background:
-    radial-gradient(1000px 500px at 20% -10%, rgba(210, 240, 255, 0.8), transparent 70%),
-    radial-gradient(700px 500px at 100% 0%, rgba(240, 220, 255, 0.6), transparent 65%),
-    linear-gradient(180deg, #fbfdff 0%, #f4f9ff 45%, #eef6ff 100%);
+  background-color: #eef6ff;
+  background-image:
+    radial-gradient(1000px 500px at 20% -10%, rgba(210, 240, 255, 0.78), transparent 70%),
+    radial-gradient(700px 500px at 100% 0%, rgba(240, 220, 255, 0.62), transparent 65%),
+    linear-gradient(180deg, rgba(251, 253, 255, 0.9) 0%, rgba(244, 249, 255, 0.82) 45%, rgba(238, 246, 255, 0.78) 100%),
+    url("/bg/cloudscape.avif");
+  background-size: auto, auto, auto, cover;
+  background-position: 0 0, 0 0, 0 0, center center;
+  background-repeat: no-repeat;
+  background-attachment: scroll, scroll, scroll, fixed;
   min-height: 100vh;
+}
+
+@media (max-width: 768px) {
+  body {
+    background-attachment: scroll;
+  }
 }
 
 a {
