@@ -1,4 +1,11 @@
 import { NextResponse } from "next/server";
+import { Connection, PublicKey, LAMPORTS_PER_SOL } from "@solana/web3.js";
+import {
+  getEscrowTreasuryAddress,
+  getSolanaRpcUrl,
+  solanaConfigured,
+  solanaPayoutsConfigured,
+} from "@/lib/solana/config.js";
 
 function cpBase() {
   return (
@@ -45,11 +52,37 @@ export async function GET() {
     panorama.playbackStatus = 0;
   }
 
+  const treasuryAddress = getEscrowTreasuryAddress();
+  let solana = {
+    configured: solanaConfigured(),
+    payoutsConfigured: solanaPayoutsConfigured(),
+    rpcUrl: getSolanaRpcUrl(),
+    treasuryAddress: treasuryAddress || null,
+    treasuryBalanceSol: null,
+    treasuryBalanceOk: false,
+  };
+  if (solana.configured && treasuryAddress) {
+    try {
+      const conn = new Connection(getSolanaRpcUrl(), "confirmed");
+      const lamports = await conn.getBalance(new PublicKey(treasuryAddress));
+      const sol = lamports / LAMPORTS_PER_SOL;
+      solana.treasuryBalanceSol = Number(sol.toFixed(4));
+      solana.treasuryBalanceOk = lamports > 0;
+    } catch (e) {
+      solana.error = e?.message || "balance_fetch_failed";
+    }
+  }
+
+  const allGreen =
+    commentProtocol.ok && panorama.playbackOk && solana.configured && solana.treasuryBalanceOk;
+
   return NextResponse.json({
     ok: true,
+    allGreen,
     service: "ratemyvideo-ecosystem",
     commentProtocol,
     panorama,
+    solana,
     publisherId: (process.env.NEXT_PUBLIC_PANORAMA_PUBLISHER_ID || "pub_ratemyvideo").trim(),
     placementId: (process.env.NEXT_PUBLIC_PANORAMA_PLACEMENT_ID || "demo-video-preroll-rmv").trim(),
     timestamp: new Date().toISOString(),

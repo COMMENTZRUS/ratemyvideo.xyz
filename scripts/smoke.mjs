@@ -50,7 +50,12 @@ async function main() {
   await assertOk("GET /api/ecosystem/status", eco);
   const ej = await eco.json();
   if (!ej.ok) throw new Error("GET /api/ecosystem/status: json.ok is false");
-  console.log("smoke: ecosystem =", { commentProtocol: ej.commentProtocol?.reachable, panorama: ej.panorama?.playbackOk });
+  console.log("smoke: ecosystem =", {
+    allGreen: ej.allGreen,
+    commentProtocol: ej.commentProtocol?.ok,
+    panorama: ej.panorama?.playbackOk,
+    solana: ej.solana?.treasuryBalanceOk,
+  });
 
   console.log("smoke: all checks passed");
 }
