@@ -5,7 +5,7 @@ import { checkRateLimit } from "@/lib/security/rateLimit";
 import { addPayoutAccount, listPayoutAccounts } from "@/lib/db/settlementRepositories";
 
 const postSchema = z.object({
-  rail: z.enum(["solana_privy", "stripe"]),
+  rail: z.enum(["solana_privy"]).optional().default("solana_privy"),
   handle: z.string().min(3).max(500),
   isDefault: z.boolean().optional().default(true),
 });
@@ -38,9 +38,6 @@ export async function POST(req) {
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
   return NextResponse.json({
     account: result.account,
-    note:
-      body.rail === "solana_privy"
-        ? "Use a Solana wallet you control via Privy."
-        : "Use a Stripe Connect account id or destination id.",
+    note: "Solana wallet for Privy on-chain bounty payouts.",
   });
 }

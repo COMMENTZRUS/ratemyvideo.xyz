@@ -2,11 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
 
 export default function DiscoverPage() {
   const [videos, setVideos] = useState([]);
   const [reviewers, setReviewers] = useState([]);
   const [err, setErr] = useState("");
+  const [playingId, setPlayingId] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -32,11 +35,13 @@ export default function DiscoverPage() {
       <nav className="nav-top" style={{ marginBottom: "1rem" }}>
         <Link href="/">Home</Link>
         {" · "}
+        <Link href="/demo">Demo</Link>
+        {" · "}
         <Link href="/dashboard">Dashboard</Link>
       </nav>
       <h1>Discover</h1>
       <p className="muted">
-        Public videos creators opted into, plus reviewer leaderboard. No playback embed yet — open links in a new tab.
+        Public videos creators opted into. Panorama-backed playback when registered; otherwise open the Blob link.
       </p>
       {err ? <p className="msg error">{err}</p> : null}
 
@@ -46,22 +51,41 @@ export default function DiscoverPage() {
           <p className="muted">None yet — mark a video public from the dashboard platform panel.</p>
         ) : (
           <ul>
-            {videos.map((v) => (
-              <li key={v.id} style={{ marginBottom: "0.75rem" }}>
-                <strong>{v.title}</strong>
-                {v.blob_url ? (
-                  <>
-                    {" "}
-                    <a href={v.blob_url} target="_blank" rel="noreferrer">
-                      Open
-                    </a>
-                  </>
-                ) : null}
-                <div className="muted" style={{ fontSize: "0.85rem" }}>
-                  {v.description}
-                </div>
-              </li>
-            ))}
+            {videos.map((v) => {
+              const panoramaId = pickPanoramaPlaybackId(v);
+              const canPlay = Boolean(panoramaId || v.id);
+              return (
+                <li key={v.id} style={{ marginBottom: "1rem" }}>
+                  <strong>{v.title}</strong>
+                  {canPlay ? (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ fontSize: "0.85rem" }}
+                        onClick={() => setPlayingId((prev) => (prev === v.id ? "" : v.id))}
+                      >
+                        {playingId === v.id ? "Hide" : "Watch"}
+                      </button>
+                    </>
+                  ) : v.blob_url ? (
+                    <>
+                      {" "}
+                      <a href={v.blob_url} target="_blank" rel="noreferrer">
+                        Open
+                      </a>
+                    </>
+                  ) : null}
+                  <div className="muted" style={{ fontSize: "0.85rem" }}>
+                    {v.description}
+                  </div>
+                  {playingId === v.id ? (
+                    <PanoramaCreatorVideo compact panoramaVideoId={panoramaId} rmvVideoId={v.id} />
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

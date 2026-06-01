@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { createVideo, listVideosForUser } from "@/lib/db/repositories";
+import { uploadAndRegisterPanoramaVideo } from "@/lib/panorama/server";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 
 const postSchema = z.object({
@@ -9,6 +10,9 @@ const postSchema = z.object({
   blobUrl: z.string().optional().default(""),
   title: z.string().min(1).max(500),
   description: z.string().max(5000).optional().default(""),
+  mimeType: z.string().optional().default("video/mp4"),
+  filename: z.string().optional(),
+  dataBase64: z.string().optional(),
 });
 
 export async function GET(req) {
@@ -35,12 +39,36 @@ export async function POST(req) {
   }
   const json = await req.json();
   const body = postSchema.parse(json);
-  const video = await createVideo({
+
+  let video = await createVideo({
     userId: session.userId,
     storageKey: body.storageKey,
     blobUrl: body.blobUrl,
     title: body.title,
     description: body.description,
   });
-  return NextResponse.json({ video });
+
+  const panorama = await uploadAndRegisterPanoramaVideo({
+    rmvVideoId: video.id,
+    title: body.title,
+    filename: body.filename || "upload.mp4",
+    mimeType: body.mimeType,
+    dataBase64: body.dataBase64,
+    fallbackSourceUrl: body.blobUrl || "",
+  });
+
+  if (panorama.ok && panorama.panoramaVideoId) {
+    const { updateVideoPanoramaId } = await import("@/lib/db/repositories");
+    const updated = await updateVideoPanoramaId(video.id, session.userId, panorama.panoramaVideoId);
+    if (updated) video = updated;
+  }
+
+  return NextResponse.json({
+    video,
+    panorama: panorama.skipped
+      ? { skipped: true, reason: panorama.reason }
+      : panorama.ok
+        ? { ok: true, panoramaVideoId: panorama.panoramaVideoId }
+        : { ok: false, error: panorama.error },
+  });
 }

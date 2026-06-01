@@ -2,9 +2,17 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { usePrivy } from "@privy-io/react-auth";
+import { usePrivy, useSignMessage, useWallets } from "@privy-io/react-auth";
 import { hookClipUrl } from "@/lib/rmv/hookClip";
 import { PlatformPanel } from "@/components/PlatformPanel";
+import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import { ProtocolShowcase } from "@/components/ProtocolShowcase";
+import {
+  fetchReviewRequestComments,
+  postReviewRequestComment,
+  voteProtocolComment,
+} from "@/lib/commentProtocol/adapter";
+import { pickPanoramaPlaybackId, pickRmvVideoIdForPlayback } from "@/lib/panoramaMarket";
 
 async function createServerSession(payload) {
   const res = await fetch("/api/auth/session", {
@@ -60,6 +68,8 @@ export function DashboardClient() {
 
 function DashboardInner() {
   const privy = usePrivy();
+  const { signMessage } = useSignMessage();
+  const { wallets } = useWallets();
   const [sessionUser, setSessionUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState({ type: "", text: "" });
@@ -102,6 +112,33 @@ function DashboardInner() {
   const [submittingReviewId, setSubmittingReviewId] = useState("");
   const [expandedRequestId, setExpandedRequestId] = useState("");
   const [expandedReviews, setExpandedReviews] = useState([]);
+  const [protocolComments, setProtocolComments] = useState([]);
+  const [watchingRequestId, setWatchingRequestId] = useState("");
+
+  const solanaWallet =
+    wallets.find((w) => w.chainType === "solana") ?? wallets[0] ?? null;
+
+  async function registerPanoramaAfterUpload(videoId, title, blobUrl, fileMeta = {}) {
+    try {
+      const res = await fetch("/api/panorama/register-video", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          videoId,
+          title,
+          blobUrl,
+          filename: fileMeta.filename,
+          mimeType: fileMeta.mimeType,
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) return null;
+      return j.panoramaVideoId || null;
+    } catch {
+      return null;
+    }
+  }
 
   const flash = useCallback((type, text) => {
     setMsg({ type, text });
@@ -262,14 +299,28 @@ function DashboardInner() {
           blobUrl,
           title: uploadTitle.trim(),
           description: uploadDesc.trim(),
+          filename: file.name,
+          mimeType: file.type || "video/mp4",
         }),
       });
-      if (!vRes.ok) throw new Error("Saving video failed");
+      const vJson = await vRes.json().catch(() => ({}));
+      if (!vRes.ok) throw new Error(vJson.error || "Saving video failed");
+      const savedVideo = vJson.video;
+      if (savedVideo?.id) {
+        await registerPanoramaAfterUpload(savedVideo.id, uploadTitle.trim(), blobUrl, {
+          filename: file.name,
+          mimeType: file.type || "video/mp4",
+        });
+      }
       setFile(null);
       setUploadTitle("");
       setUploadDesc("");
       await refreshLists();
-      flash("ok", "Video saved.");
+      const panoNote =
+        vJson.panorama?.ok && vJson.panorama?.panoramaVideoId
+          ? " Registered with Panorama for ad-backed playback."
+          : "";
+      flash("ok", `Video saved.${panoNote}`);
     } catch (err) {
       flash("error", err?.message || "Upload failed");
     } finally {
@@ -339,26 +390,66 @@ function DashboardInner() {
       flash("error", "Review must be at least 10 characters.");
       return;
     }
+    const walletAddress = solanaWallet?.address || privy.user?.wallet?.address || "";
+    if (!walletAddress) {
+      flash("error", "Connect a wallet in Privy to sign reviews on Comment Protocol.");
+      await privy.login();
+      return;
+    }
     const scores = { ...defaultScores(), ...scoresByReq[requestId] };
     const keepWatching = keepByReq[requestId] || "maybe";
     setSubmittingReviewId(requestId);
     flash("", "");
     try {
+      const accessToken = (await privy.getAccessToken?.()) || "";
+      const protocolResult = await postReviewRequestComment({
+        requestId,
+        body,
+        walletAddress,
+        accessToken,
+        signMessage: async (message, address) => {
+          const { signature } = await signMessage({ message }, { address, uiOptions: { showWalletUIs: false } });
+          return signature;
+        },
+      });
       const res = await fetch(`/api/review-requests/${requestId}/reviews`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ body, scores, keepWatching }),
+        body: JSON.stringify({
+          body,
+          scores,
+          keepWatching,
+          protocolCommentId: protocolResult.id || "",
+          protocolCid: protocolResult.cid || "",
+        }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Submit failed");
       setReviewBodies((prev) => ({ ...prev, [requestId]: "" }));
       await refreshLists();
-      flash("ok", `Review submitted (${j.reviewCount} total).`);
+      flash("ok", `Review submitted on Comment Protocol (${j.reviewCount} total).`);
     } catch (err) {
       flash("error", err?.message || "Could not submit review");
     } finally {
       setSubmittingReviewId("");
+    }
+  }
+
+  async function upvoteProtocolComment(commentId) {
+    try {
+      const accessToken = (await privy.getAccessToken?.()) || "";
+      if (!accessToken) {
+        flash("error", "Sign in to vote on reviews.");
+        return;
+      }
+      await voteProtocolComment(commentId, true, accessToken);
+      if (expandedRequestId) {
+        const comments = await fetchReviewRequestComments(expandedRequestId);
+        setProtocolComments(comments);
+      }
+    } catch (e) {
+      flash("error", e?.message || "Vote failed");
     }
   }
 
@@ -423,11 +514,15 @@ function DashboardInner() {
     if (expandedRequestId === requestId) {
       setExpandedRequestId("");
       setExpandedReviews([]);
+      setProtocolComments([]);
       setSummaryJson("");
       setBenchmarkJson("");
       return;
     }
-    const res = await fetch(`/api/review-requests/${requestId}/reviews`, { credentials: "include" });
+    const [res, protocol] = await Promise.all([
+      fetch(`/api/review-requests/${requestId}/reviews`, { credentials: "include" }),
+      fetchReviewRequestComments(requestId).catch(() => []),
+    ]);
     if (!res.ok) {
       flash("error", "Could not load reviews.");
       return;
@@ -435,8 +530,40 @@ function DashboardInner() {
     const data = await res.json();
     setExpandedRequestId(requestId);
     setExpandedReviews(data.reviews || []);
+    setProtocolComments(protocol);
     setSummaryJson("");
     setBenchmarkJson("");
+  }
+
+  function mergedReviewsForDisplay() {
+    const scoresByProtocolId = new Map();
+    for (const rev of expandedReviews) {
+      const pid = rev.protocol_comment_id || rev.protocolCommentId;
+      if (pid) scoresByProtocolId.set(pid, rev);
+    }
+    if (protocolComments.length > 0) {
+      return protocolComments.map((c) => {
+        const meta = scoresByProtocolId.get(c._id);
+        return {
+          id: c._id,
+          author: c.author,
+          body: c.comment,
+          points: c.points,
+          scores: meta?.scores,
+          keep_watching: meta?.keep_watching || meta?.keepWatching,
+          source: "protocol",
+        };
+      });
+    }
+    return expandedReviews.map((rev) => ({
+      id: rev.id,
+      author: rev.reviewer_email || rev.reviewer_user_id,
+      body: rev.body,
+      points: null,
+      scores: rev.scores,
+      keep_watching: rev.keep_watching,
+      source: "postgres",
+    }));
   }
 
   async function loadSummary(requestId) {
@@ -496,6 +623,7 @@ function DashboardInner() {
     <div className="dashboard">
       <nav className="nav-top" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
         <Link href="/">← Marketing</Link>
+        <Link href="/demo">Demo</Link>
         <Link href="/dashboard">Dashboard</Link>
         <Link href="/privacy">Privacy</Link>
         <Link href="/terms">Terms</Link>
@@ -504,6 +632,7 @@ function DashboardInner() {
       </nav>
 
       <h1>creator + reviewer studio</h1>
+      <ProtocolShowcase compact />
 
       {msg.text ? <p className={`msg ${msg.type}`}>{msg.text}</p> : null}
 
@@ -813,13 +942,19 @@ function DashboardInner() {
                     {benchmarkJson ? (
                       <pre style={{ fontSize: "0.8rem", overflow: "auto", maxHeight: 200 }}>{benchmarkJson}</pre>
                     ) : null}
-                    {expandedReviews.length === 0 ? (
+                    {mergedReviewsForDisplay().length === 0 ? (
                       <p className="muted">No reviews yet.</p>
                     ) : (
                       <ul>
-                        {expandedReviews.map((rev) => (
+                        {mergedReviewsForDisplay().map((rev) => (
                           <li key={rev.id} style={{ marginBottom: "0.6rem" }}>
-                            <span className="muted">{rev.reviewer_email || rev.reviewer_user_id}</span>
+                            <span className="muted">{rev.author}</span>
+                            {rev.source === "protocol" ? (
+                              <span className="muted"> · Comment Protocol</span>
+                            ) : null}
+                            {typeof rev.points === "number" ? (
+                              <span className="muted"> · score {rev.points}</span>
+                            ) : null}
                             {rev.keep_watching ? (
                               <span className="muted"> · keep watching: {rev.keep_watching}</span>
                             ) : null}
@@ -829,6 +964,16 @@ function DashboardInner() {
                               </div>
                             ) : null}
                             <div>{rev.body}</div>
+                            {rev.source === "protocol" ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                style={{ marginTop: 4, fontSize: "0.8rem" }}
+                                onClick={() => upvoteProtocolComment(rev.id)}
+                              >
+                                Upvote
+                              </button>
+                            ) : null}
                           </li>
                         ))}
                       </ul>
@@ -859,6 +1004,9 @@ function DashboardInner() {
                     {openRequests.map((r) => {
                       const url = pickPlayableUrl(r);
                       const tpl = r.template_slug || r.templateSlug;
+                      const panoramaId = pickPanoramaPlaybackId(r);
+                      const rmvVideoId = pickRmvVideoIdForPlayback(r);
+                      const canPanorama = Boolean(panoramaId || rmvVideoId || r.video_id);
                       return (
                         <tr key={r.id}>
                           <td>
@@ -870,13 +1018,31 @@ function DashboardInner() {
                             ) : null}
                           </td>
                           <td>
-                            {url ? (
+                            {canPanorama ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                style={{ fontSize: "0.85rem" }}
+                                onClick={() =>
+                                  setWatchingRequestId((prev) => (prev === r.id ? "" : r.id))
+                                }
+                              >
+                                {watchingRequestId === r.id ? "Hide player" : "Watch"}
+                              </button>
+                            ) : url ? (
                               <a href={url} target="_blank" rel="noreferrer">
                                 Open
                               </a>
                             ) : (
                               <span className="muted">—</span>
                             )}
+                            {watchingRequestId === r.id ? (
+                              <PanoramaCreatorVideo
+                                compact
+                                panoramaVideoId={panoramaId}
+                                rmvVideoId={rmvVideoId || r.video_id}
+                              />
+                            ) : null}
                           </td>
                           <td style={{ maxWidth: 200 }}>{r.goals}</td>
                           <td>

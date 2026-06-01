@@ -3,10 +3,12 @@ import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import { getKycStatus, fundBountyEscrow } from "@/lib/db/settlementRepositories";
+import { verifyEscrowFundingTx, centsToLamports } from "@/lib/solana/transfers.js";
+import { solanaConfigured } from "@/lib/solana/config.js";
 
 const postSchema = z.object({
-  rail: z.enum(["solana_privy", "stripe"]).optional().default("solana_privy"),
-  txRef: z.string().max(255).optional().default(""),
+  txRef: z.string().min(32).max(255),
+  fromWallet: z.string().min(32).max(255),
 });
 
 export async function POST(req, context) {
@@ -22,19 +24,47 @@ export async function POST(req, context) {
   }
   const { id } = await context.params;
   const body = postSchema.parse(await req.json());
+
+  if (!solanaConfigured()) {
+    return NextResponse.json({ error: "Solana escrow not configured on server" }, { status: 503 });
+  }
+
+  const { hasDatabase, sql } = await import("@/lib/db/client");
+  let minLamports = 1;
+  if (hasDatabase()) {
+    const bRes = await sql(
+      "select amount_cents from rmv_bounties where review_request_id = $1 order by created_at desc limit 1",
+      [id],
+    );
+    if (!bRes.rows[0]) return NextResponse.json({ error: "Create a bounty first" }, { status: 400 });
+    minLamports = centsToLamports(bRes.rows[0].amount_cents);
+  }
+
+  const verified = await verifyEscrowFundingTx({
+    signature: body.txRef,
+    fromWallet: body.fromWallet,
+    minLamports,
+  });
+  if (!verified.ok) {
+    return NextResponse.json({ error: verified.error || "On-chain funding verification failed" }, { status: 400 });
+  }
+
   const result = await fundBountyEscrow({
     creatorUserId: session.userId,
     reviewRequestId: id,
-    rail: body.rail,
+    rail: "solana_privy",
     txRef: body.txRef,
-    metadata: { fundedVia: body.rail },
+    metadata: {
+      fundedVia: "solana_privy",
+      fromWallet: body.fromWallet,
+      lamports: verified.lamports,
+    },
   });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
   return NextResponse.json({
     ...result,
-    note:
-      body.rail === "solana_privy"
-        ? "Escrow recorded on Solana rail (application ledger). Integrate on-chain transaction verification for final production."
-        : "Escrow recorded on Stripe rail (application ledger). Integrate Stripe PaymentIntents/Transfers for final production.",
+    verified: true,
+    lamports: verified.lamports,
+    note: "Escrow funded via verified Solana transfer to treasury.",
   });
 }

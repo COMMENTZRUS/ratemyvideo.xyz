@@ -43,6 +43,15 @@ async function main() {
   const terms = await fetch(`${base}/terms`);
   await assertOk("GET /terms", terms);
 
+  const demo = await fetch(`${base}/demo`);
+  await assertOk("GET /demo", demo);
+
+  const eco = await fetch(`${base}/api/ecosystem/status`);
+  await assertOk("GET /api/ecosystem/status", eco);
+  const ej = await eco.json();
+  if (!ej.ok) throw new Error("GET /api/ecosystem/status: json.ok is false");
+  console.log("smoke: ecosystem =", { commentProtocol: ej.commentProtocol?.reachable, panorama: ej.panorama?.playbackOk });
+
   console.log("smoke: all checks passed");
 }
 

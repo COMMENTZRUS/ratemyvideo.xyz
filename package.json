@@ -8,12 +8,16 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "sync:vercel-env": "node scripts/sync-vercel-public-env.mjs",
+    "panorama:token": "node scripts/obtain-panorama-token.mjs"
   },
   "dependencies": {
     "@privy-io/react-auth": "^2.25.0",
     "@privy-io/server-auth": "^1.32.5",
+    "@solana/web3.js": "^1.98.4",
     "@vercel/blob": "^2.3.3",
+    "bs58": "^6.0.0",
     "nanoid": "^5.1.9",
     "next": "^16.2.4",
     "pg": "^8.20.0",

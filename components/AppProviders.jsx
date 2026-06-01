@@ -18,6 +18,12 @@ export function AppProviders({ children }) {
           theme: "dark",
           accentColor: "#a78bfa",
         },
+        embeddedWallets: {
+          createOnLogin: "users-without-wallets",
+          solana: {
+            createOnLogin: "users-without-wallets",
+          },
+        },
       }}
     >
       {children}

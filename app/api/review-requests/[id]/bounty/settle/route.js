@@ -19,7 +19,8 @@ export async function POST(req, context) {
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
   return NextResponse.json({
     ...result,
-    note:
-      "Settlement posts payouts to winner ledger and payout items. Replace simulated external refs with real Solana/Stripe transfer ids.",
+    note: result.chainPayouts?.configured
+      ? "Settlement completed with on-chain Solana transfers to winner wallets."
+      : "Settlement posted to ledger. Set SOLANA_TREASURY_SECRET_KEY for live Solana payouts.",
   });
 }

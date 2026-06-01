@@ -1,0 +1,31 @@
+import Link from "next/link";
+
+const CP_URL = process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL || "https://commentprotocol.com";
+const PAN_URL = process.env.NEXT_PUBLIC_PANORAMA_MARKET_API || "https://panorama-market-api.vercel.app";
+
+export function ProtocolShowcase({ compact = false }) {
+  return (
+    <aside className={`protocol-showcase${compact ? " protocol-showcase--compact" : ""}`}>
+      <p className="protocol-showcase__label">Powered by</p>
+      <div className="protocol-showcase__links">
+        <a href={CP_URL} target="_blank" rel="noreferrer">
+          Comment Protocol
+        </a>
+        <span className="protocol-showcase__sep">+</span>
+        <a href={PAN_URL} target="_blank" rel="noreferrer">
+          Panorama
+        </a>
+      </div>
+      {!compact ? (
+        <p className="protocol-showcase__hint muted">
+          Signed review threads and ad-backed creator playback —{" "}
+          <Link href="/demo">see the full demo walkthrough</Link>
+        </p>
+      ) : (
+        <Link href="/demo" className="protocol-showcase__demo-link">
+          demo →
+        </Link>
+      )}
+    </aside>
+  );
+}

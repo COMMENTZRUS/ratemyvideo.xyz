@@ -301,3 +301,126 @@ summary {
   font-weight: 600;
   color: #3f6071;
 }
+
+.protocol-showcase {
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  border: 1px solid rgba(122, 160, 182, 0.28);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.protocol-showcase--compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.85rem;
+}
+
+.protocol-showcase__label {
+  margin: 0;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #6a8798;
+}
+
+.protocol-showcase__links {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
+.protocol-showcase__links a {
+  color: #3d5f72;
+  text-decoration: none;
+}
+
+.protocol-showcase__links a:hover {
+  text-decoration: underline;
+}
+
+.protocol-showcase__sep {
+  color: #8aa5b5;
+  font-size: 0.85rem;
+}
+
+.protocol-showcase__hint {
+  margin: 0.35rem 0 0;
+  width: 100%;
+}
+
+.protocol-showcase__demo-link {
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.demo-page .demo-steps {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.demo-page .demo-steps li {
+  margin-bottom: 1rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px dashed rgba(117, 160, 185, 0.22);
+}
+
+.demo-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.demo-step-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  background: #5a8fad;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.demo-protocol-tag {
+  font-size: 0.72rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(90, 143, 173, 0.15);
+  color: #4a6d80;
+}
+
+.demo-status-list {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.demo-ok {
+  color: #2d7a4f;
+  font-weight: 600;
+}
+
+.demo-warn {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.demo-code {
+  margin: 0;
+  padding: 0.75rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.65);
+  font-size: 0.82rem;
+  overflow: auto;
+}

@@ -6,6 +6,7 @@ import { createFeedbackNftStub } from "@/lib/db/platformRepositories";
 
 const postSchema = z.object({
   reviewId: z.string().min(1),
+  reviewerWallet: z.string().optional().default(""),
 });
 
 export async function POST(req) {
@@ -18,7 +19,11 @@ export async function POST(req) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const body = postSchema.parse(await req.json());
-  const result = await createFeedbackNftStub({ reviewId: body.reviewId, requesterUserId: session.userId });
+  const result = await createFeedbackNftStub({
+    reviewId: body.reviewId,
+    requesterUserId: session.userId,
+    reviewerWallet: body.reviewerWallet,
+  });
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 400 });
   }

@@ -14,6 +14,8 @@ const postSchema = z.object({
   body: z.string().min(10).max(12000),
   scores: scoresSchema.optional(),
   keepWatching: z.enum(["yes", "maybe", "no"]).optional().default("maybe"),
+  protocolCommentId: z.string().optional().default(""),
+  protocolCid: z.string().optional().default(""),
 });
 
 export async function GET(req, context) {
@@ -50,6 +52,8 @@ export async function POST(req, context) {
     body: parsed.body,
     scores: parsed.scores,
     keepWatching: parsed.keepWatching,
+    protocolCommentId: parsed.protocolCommentId,
+    protocolCid: parsed.protocolCid,
   });
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 400 });

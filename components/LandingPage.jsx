@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ProtocolShowcase } from "@/components/ProtocolShowcase";
 import { LandingSections } from "@/components/LandingSections";
 import { HomePrivyActions } from "@/components/HomePrivyActions";
 
@@ -8,10 +9,13 @@ export function LandingPage({ hasPrivy }) {
       <nav className="nav-top">
         <span className="muted">ratemyvideo.xyz</span>
         <div style={{ display: "flex", gap: "0.7rem", flexWrap: "wrap" }}>
+          <Link href="/demo">demo</Link>
           <Link href="/discover">discover</Link>
           <Link href="/dashboard">dashboard</Link>
         </div>
       </nav>
+
+      <ProtocolShowcase compact />
 
       <header className="hero section">
         <p className="eyebrow">calm feedback, sharp decisions</p>
