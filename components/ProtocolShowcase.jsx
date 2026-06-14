@@ -1,7 +1,10 @@
 import Link from "next/link";
 
 const CP_URL = process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL || "https://commentprotocol.com";
-const PAN_URL = process.env.NEXT_PUBLIC_PANORAMA_MARKET_API || "https://panorama-market-api.vercel.app";
+const PAN_SITE_URL =
+  process.env.NEXT_PUBLIC_PANORAMA_SITE_URL ||
+  process.env.NEXT_PUBLIC_PANORAMA_ASSET_ORIGIN ||
+  "https://panoramaprotocol.com";
 
 export function ProtocolShowcase({ compact = false }) {
   return (
@@ -12,7 +15,7 @@ export function ProtocolShowcase({ compact = false }) {
           Comment Protocol
         </a>
         <span className="protocol-showcase__sep">+</span>
-        <a href={PAN_URL} target="_blank" rel="noreferrer">
+        <a href={PAN_SITE_URL} target="_blank" rel="noreferrer">
           Panorama
         </a>
       </div>

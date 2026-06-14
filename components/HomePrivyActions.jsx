@@ -21,10 +21,6 @@ export function HomePrivyActions() {
   const [connecting, setConnecting] = useState(false);
   const [err, setErr] = useState("");
 
-  const authLabel = privy.authenticated
-    ? `Signed in${privy.user?.email?.address ? ` as ${privy.user.email.address}` : ""}`
-    : "Privy login ready";
-
   async function connectAccount() {
     setErr("");
     setConnecting(true);
@@ -72,7 +68,11 @@ export function HomePrivyActions() {
           {connecting ? "Connecting…" : "Privy login"}
         </button>
       )}
-      <p className="auth-status">{authLabel}</p>
+      {privy.authenticated ? (
+        <p className="auth-status">
+          Signed in{privy.user?.email?.address ? ` as ${privy.user.email.address}` : ""}
+        </p>
+      ) : null}
       {err ? (
         <p className="msg error" role="alert">
           {err}

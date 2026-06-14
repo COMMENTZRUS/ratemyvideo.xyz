@@ -18,7 +18,6 @@ export function LandingPage({ hasPrivy }) {
       <ProtocolShowcase compact />
 
       <header className="hero section">
-        <p className="eyebrow">calm feedback, sharp decisions</p>
         <h1>test videos before you publish.</h1>
         <p className="lede">
           A lighter, faster feedback loop for creators and brands. Upload your cut, collect structured notes, compare
