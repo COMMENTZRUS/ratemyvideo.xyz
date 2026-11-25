@@ -5,7 +5,7 @@ import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import { fetchVideoPlayback, fetchVideoPlaybackByRmvId } from "@/lib/panoramaMarket";
 
 export default function PanoramaDemoPlayer() {
-  const [mode, setMode] = useState("loading");
+  const [state, setState] = useState({ status: "loading", manifest: null, isFallback: false });
 
   useEffect(() => {
     let cancelled = false;
@@ -13,33 +13,36 @@ export default function PanoramaDemoPlayer() {
       const rmv = await fetchVideoPlaybackByRmvId("showcase");
       if (cancelled) return;
       if (rmv) {
-        setMode("rmv-showcase");
+        setState({ status: "ready", manifest: rmv, isFallback: false });
         return;
       }
-      const topnews = await fetchVideoPlayback("cv_topnews_crypto_intro");
+      const fallback = await fetchVideoPlayback("cv_topnews_crypto_intro");
       if (cancelled) return;
-      setMode(topnews ? "topnews-fallback" : "none");
+      if (fallback) {
+        setState({ status: "ready", manifest: fallback, isFallback: true });
+      } else {
+        setState({ status: "unavailable", manifest: null, isFallback: false });
+      }
     })();
     return () => {
       cancelled = true;
     };
   }, []);
 
-  if (mode === "loading") {
-    return <p className="muted">Loading Panorama playback…</p>;
+  if (state.status === "loading") {
+    return <p className="muted">Loading Panorama demo playback…</p>;
   }
-  if (mode === "rmv-showcase") {
-    return <PanoramaCreatorVideo rmvVideoId="showcase" compact />;
-  }
-  if (mode === "topnews-fallback") {
+  if (state.status === "ready" && state.manifest) {
     return (
       <>
-        <p className="muted" style={{ marginBottom: 8 }}>
-          Using TopNews pilot video until <code>cv_rmv_showcase</code> is live on market-api.
-        </p>
-        <PanoramaCreatorVideo panoramaVideoId="cv_topnews_crypto_intro" compact />
+        {state.isFallback ? (
+          <p className="muted" style={{ marginBottom: 8 }}>
+            Showing sample catalog video while the showcase clip is syncing.
+          </p>
+        ) : null}
+        <PanoramaCreatorVideo initialManifest={state.manifest} compact />
       </>
     );
   }
-  return <p className="muted">Panorama playback unavailable — check NEXT_PUBLIC_PANORAMA_MARKET_API.</p>;
+  return <p className="muted">Sample playback is currently unavailable.</p>;
 }

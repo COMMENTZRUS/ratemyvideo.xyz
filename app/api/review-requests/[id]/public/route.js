@@ -1,36 +1,68 @@
 import { NextResponse } from "next/server";
-import { listPublicReviewsForRequest, getReviewRequestById } from "@/lib/db/repositories";
-import { hasDatabase, sql } from "@/lib/db/client";
-import { getStore } from "@/lib/db/memoryStore";
+import { getSession } from "@/lib/auth/session";
+import { checkRateLimit } from "@/lib/security/rateLimit";
+import { rateLimitKey } from "@/lib/api/helpers";
+import {
+  listPublicReviewsForRequest,
+  getReviewRequestById,
+  getVideoById,
+} from "@/lib/db/repositories";
+import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target.js";
 
-export async function GET(_req, context) {
+export async function GET(req, context) {
+  if (!checkRateLimit(rateLimitKey(req, "rmv_req_public"), 120, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
   const { id } = await context.params;
   const request = await getReviewRequestById(id);
   if (!request) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const reviews = (await listPublicReviewsForRequest(id)) || [];
-  let bounty = null;
-  if (hasDatabase()) {
-    const bRes = await sql(
-      "select id, amount_cents, currency, min_top_percentile, status, created_at from rmv_bounties where review_request_id = $1 order by created_at desc limit 1",
-      [id],
-    );
-    bounty = bRes.rows[0] || null;
-  } else {
-    bounty = getStore().bounties.find((b) => b.review_request_id === id) || null;
+  const video = await getVideoById(request.video_id || request.videoId);
+  const session = await getSession();
+  const isOwner = Boolean(
+    session?.userId && (request.user_id || request.userId) === session.userId,
+  );
+  const isPublicVideo = Boolean(video?.is_public || video?.isPublic);
+  const isOpenRequest = request.status === "open";
+
+  // Private videos on closed/non-public requests are visible only to their owner
+  if (!isOwner && !isPublicVideo && !isOpenRequest) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+
+  const reviews = (await listPublicReviewsForRequest(id)) || [];
+  const rawBounty = await getLatestBountyForRequest(id);
+  const bounty = rawBounty
+    ? {
+        id: rawBounty.id,
+        amount_cents: rawBounty.amount_cents,
+        min_top_percentile: rawBounty.min_top_percentile,
+        status: rawBounty.status,
+        created_at: rawBounty.created_at,
+      }
+    : null;
 
   return NextResponse.json({
     request: {
       id: request.id,
-      title: request.title,
-      brief: request.brief,
+      videoId: request.video_id || request.videoId,
+      title: video?.title || "Review request",
+      brief: request.goals || "",
+      description: video?.description || "",
+      blobUrl: video?.blob_url || video?.blobUrl || "",
+      panoramaVideoId: video?.panorama_video_id || video?.panoramaVideoId || "",
+      isPublic: isPublicVideo,
+      reviewMode: request.review_mode || request.reviewMode || "full",
+      hookSeconds: request.hook_seconds || request.hookSeconds || 10,
+      reviewerTarget: request.reviewer_target || request.reviewerTarget || 10,
       status: request.status,
       createdAt: request.created_at || request.createdAt,
     },
     reviews: reviews.map((r) => ({
       id: r.id,
+      reviewerHandle: r.reviewer_handle || "reviewer",
       body: r.body,
       scores: r.scores,
       keepWatching: r.keep_watching || r.keepWatching,

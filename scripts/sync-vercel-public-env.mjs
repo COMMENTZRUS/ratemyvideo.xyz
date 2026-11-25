@@ -2,12 +2,9 @@
 /**
  * Sync public ecosystem env vars to Vercel (ratemyvideo-xyz project).
  * Secrets (PANORAMA_API_KEY, PRIVY_APP_SECRET, etc.) must be set manually in the dashboard.
- *
- * Usage: node scripts/sync-vercel-public-env.mjs
  */
 import { spawnSync } from "node:child_process";
 
-const PROJECT = process.env.VERCEL_PROJECT || "ratemyvideo-xyz";
 const ENVS = ["production", "preview", "development"];
 
 const VARS = {
@@ -23,31 +20,32 @@ const VARS = {
   PANORAMA_PLACEMENT_ID: "demo-video-preroll-rmv",
   COMMENT_PROTOCOL_API_URL: "https://commentprotocol.com",
   NEXT_PUBLIC_SOLANA_RPC_URL: "https://api.devnet.solana.com",
-  SOLANA_RPC_URL: "https://api.devnet.solana.com",
+  NEXT_PUBLIC_SOLANA_NETWORK: "devnet",
   RMV_LAMPORTS_PER_CENT: "10000",
 };
 
-function run(cmd, args, input) {
-  const r = spawnSync(cmd, args, {
-    input,
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-    shell: process.platform === "win32",
-  });
-  return r;
-}
+let failures = 0;
 
 for (const [key, value] of Object.entries(VARS)) {
   for (const env of ENVS) {
-    const args = ["env", "add", key, env, "--force", "--yes"];
-    const r = run("vercel", args, value);
+    const r = spawnSync("vercel", ["env", "add", key, env, "--force", "--yes"], {
+      input: `${value}\n`,
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: process.platform === "win32",
+    });
     if (r.status === 0) {
-      console.log(`✓ ${key} (${env})`);
+      console.log(`ok ${key} (${env})`);
     } else {
+      failures += 1;
       const err = (r.stderr || r.stdout || "").trim();
-      console.warn(`⚠ ${key} (${env}): ${err || "failed"}`);
+      console.error(`FAIL ${key} (${env}): ${err || "failed"}`);
     }
   }
 }
 
-console.log("\nDone. Set PANORAMA_API_KEY manually for server-side video registration.");
+if (failures > 0) {
+  console.error(`\nFinished with ${failures} error(s).`);
+  process.exit(1);
+}
+console.log("\nDone. Set server secrets manually in the Vercel dashboard.");

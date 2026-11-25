@@ -2,46 +2,34 @@ import Link from "next/link";
 import { ProtocolShowcase } from "@/components/ProtocolShowcase";
 import { LandingSections } from "@/components/LandingSections";
 import { HomePrivyActions } from "@/components/HomePrivyActions";
+import { SiteHeader } from "@/components/SiteHeader";
 
 export function LandingPage({ hasPrivy }) {
   return (
     <main className="site">
-      <nav className="nav-top">
-        <span className="muted">ratemyvideo.xyz</span>
-        <div style={{ display: "flex", gap: "0.7rem", flexWrap: "wrap" }}>
-          <Link href="/demo">demo</Link>
-          <Link href="/discover">discover</Link>
-          <Link href="/dashboard">dashboard</Link>
-        </div>
-      </nav>
-
-      <ProtocolShowcase compact />
+      <SiteHeader />
 
       <header className="hero section">
         <h1>test videos before you publish.</h1>
         <p className="lede">
-          A lighter, faster feedback loop for creators and brands. Upload your cut, collect structured notes, compare
-          variants, and decide what to ship.
+          A faster, structured feedback loop for creators and brands. Upload your cut, collect weighted notes on hook
+          and pacing, compare A/B variants, and reward top reviewers.
         </p>
         <p className="muted" style={{ marginTop: "-0.35rem", marginBottom: "0.9rem" }}>
-          built for ad creatives, short-form teams, trailer editors, and founders shipping content weekly
+          built for ad creatives, short-form teams, trailer editors, and founders shipping video weekly
         </p>
         <div className="cta-row">
           <Link className="btn btn-primary" href="/dashboard">
-            start reviewing
+            Open studio
           </Link>
           <Link className="btn btn-secondary" href="/discover">
-            browse discover
+            Browse discover
           </Link>
-          {hasPrivy ? (
-            <HomePrivyActions />
-          ) : (
-            <p className="auth-status" style={{ margin: 0 }}>
-              set <code style={{ fontSize: "0.85em" }}>NEXT_PUBLIC_PRIVY_APP_ID</code> on Vercel to enable Privy login.
-            </p>
-          )}
+          {hasPrivy ? <HomePrivyActions /> : null}
         </div>
       </header>
+
+      <ProtocolShowcase compact />
 
       <LandingSections />
     </main>

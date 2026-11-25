@@ -15,8 +15,8 @@ export function AppProviders({ children }) {
       config={{
         loginMethods: ["email", "google", "twitter", "wallet"],
         appearance: {
-          theme: "dark",
-          accentColor: "#a78bfa",
+          theme: "light",
+          accentColor: "#1b6d96",
         },
         embeddedWallets: {
           createOnLogin: "users-without-wallets",

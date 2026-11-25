@@ -2,15 +2,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/security/rateLimit";
-import { createAbCampaign, listAbCampaignsForUser } from "@/lib/db/repositories";
+import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
+import { createAbCampaign, isValidTemplateSlug, listAbCampaignsForUser } from "@/lib/db/repositories";
 
 const variantSchema = z.object({
   videoId: z.string().min(1),
-  label: z.string().min(1).max(32),
+  label: z.string().trim().min(1).max(32),
 });
 
 const postSchema = z.object({
-  title: z.string().max(200).optional().default("A/B test"),
+  title: z.string().trim().min(1).max(200).optional().default("A/B test"),
   goals: z.string().max(8000).optional().default(""),
   reviewerTarget: z.coerce.number().int().min(1).max(500).optional().default(10),
   templateSlug: z.string().max(64).optional().default("general"),
@@ -20,28 +21,33 @@ const postSchema = z.object({
 });
 
 export async function GET(req) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_ab_get:${ip}`, 120, 60_000)) {
-    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
   const session = await getSession();
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!checkRateLimit(rateLimitKey(req, "rmv_ab_get", session.userId), 120, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const campaigns = await listAbCampaignsForUser(session.userId);
   return NextResponse.json({ campaigns });
 }
 
 export async function POST(req) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_ab_post:${ip}`, 30, 60_000)) {
-    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
   const session = await getSession();
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const body = postSchema.parse(await req.json());
+  if (!checkRateLimit(rateLimitKey(req, "rmv_ab_post", session.userId), 30, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+  const parsed = await parseJsonBody(req, postSchema);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
+
+  if (!(await isValidTemplateSlug(body.templateSlug))) {
+    return NextResponse.json({ error: "Unknown review template" }, { status: 400 });
+  }
+
   const result = await createAbCampaign({
     userId: session.userId,
     title: body.title,
@@ -55,5 +61,5 @@ export async function POST(req) {
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 400 });
   }
-  return NextResponse.json(result);
+  return NextResponse.json(result, { status: 201 });
 }

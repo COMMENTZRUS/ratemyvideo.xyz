@@ -4,37 +4,38 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ProtocolShowcase } from "@/components/ProtocolShowcase";
 import PanoramaDemoPlayer from "@/components/PanoramaDemoPlayer";
+import { SiteHeader } from "@/components/SiteHeader";
 
 const STEPS = [
   {
     n: 1,
     title: "Upload a video",
-    body: "Creator uploads to Vercel Blob; the server registers a Panorama creator video with external id ratemyvideo:{videoId}.",
+    body: "Creator uploads to Vercel Blob; the server registers a Panorama creator video linked to the upload.",
     protocol: "Panorama",
   },
   {
     n: 2,
     title: "Open a review request",
-    body: "Structured goals, templates, and reviewer targets live in RMV Postgres — the product layer on top of both protocols.",
+    body: "Structured goals, rubric templates, hook windows, and reviewer targets live in Postgres.",
     protocol: "RMV",
   },
   {
     n: 3,
-    title: "Watch with ads",
-    body: "Reviewers click Watch to load a Panorama playback manifest: preroll, optional midroll/postroll, milestone ingest.",
+    title: "Watch with Panorama (or direct fallback)",
+    body: "Reviewers watch via Panorama playback manifests with automatic direct-Blob fallback and hook-window enforcement.",
     protocol: "Panorama",
   },
   {
     n: 4,
     title: "Submit a signed review",
-    body: "Review text is posted to Comment Protocol on thread https://ratemyvideo.xyz/review-requests/{id} with a wallet signature via Privy.",
+    body: "Structured critiques save atomically in RMV and optionally publish signed comment.v1 documents to Comment Protocol.",
     protocol: "Comment Protocol",
   },
   {
     n: 5,
-    title: "Scores + upvotes",
-    body: "Weighted scores and keep-watching live in Postgres (dual-write). Public thread score and upvotes come from Comment Protocol.",
-    protocol: "Both",
+    title: "Fund & settle Solana bounties",
+    body: "KYC-verified creators fund escrow on Solana and settle payouts to top-ranked reviewers.",
+    protocol: "Solana",
   },
 ];
 
@@ -43,44 +44,48 @@ export default function DemoPage() {
   const [err, setErr] = useState("");
 
   useEffect(() => {
+    const ac = new AbortController();
     (async () => {
       try {
-        const res = await fetch("/api/ecosystem/status");
-        const j = await res.json();
+        const res = await fetch("/api/ecosystem/status", { signal: ac.signal });
+        const j = await res.json().catch(() => ({}));
+        if (ac.signal.aborted) return;
+        if (!res.ok) {
+          setErr(j.error || `Status check failed (${res.status})`);
+          return;
+        }
         setStatus(j);
       } catch (e) {
-        setErr(e?.message || "Could not load status");
+        if (!ac.signal.aborted) setErr(e?.message || "Could not load status");
       }
     })();
+    return () => ac.abort();
   }, []);
 
   return (
     <main className="site demo-page">
-      <nav className="nav-top">
-        <Link href="/">ratemyvideo.xyz</Link>
-        <div style={{ display: "flex", gap: "0.7rem", flexWrap: "wrap" }}>
-          <Link href="/demo">demo</Link>
-          <Link href="/dashboard">dashboard</Link>
-          <Link href="/discover">discover</Link>
-        </div>
-      </nav>
+      <SiteHeader />
 
       <header className="hero section">
         <p className="eyebrow">ecosystem showcase</p>
         <h1>both protocols, one product.</h1>
         <p className="lede">
-          RateMyVideo is the reference integration for Comment Protocol (signed, portable feedback threads) and Panorama
-          (creator video registration + monetized playback).
+          RateMyVideo is the reference integration for Comment Protocol (signed, portable feedback threads), Panorama
+          (creator video registration + monetized playback), and Solana bounties.
         </p>
         <ProtocolShowcase compact />
       </header>
 
       <section className="panel">
         <h2>Live connectivity</h2>
-        {err ? <p className="msg error">{err}</p> : null}
-        {!status ? (
-          <p className="muted">Checking Comment Protocol and Panorama…</p>
-        ) : (
+        {err ? (
+          <p className="msg error" role="alert">
+            {err}
+          </p>
+        ) : null}
+        {!status && !err ? (
+          <p className="muted">Checking Comment Protocol, Panorama, and Solana…</p>
+        ) : status ? (
           <ul className="demo-status-list">
             <li>
               <strong>Comment Protocol</strong> — app <code>{status.commentProtocol?.appId}</code>{" "}
@@ -91,15 +96,24 @@ export default function DemoPage() {
             <li>
               <strong>Panorama Market</strong> — playback{" "}
               <span className={status.panorama?.playbackOk ? "demo-ok" : "demo-warn"}>
-                {status.panorama?.playbackOk ? "ok" : "check env"}
-              </span>
+                {status.panorama?.playbackOk ? "ok" : "unavailable"}
+              </span>{" "}
               · server registration{" "}
               <span className={status.panorama?.serverConfigured ? "demo-ok" : "demo-warn"}>
-                {status.panorama?.serverConfigured ? "configured" : "needs PANORAMA_API_KEY"}
+                {status.panorama?.serverConfigured ? "configured" : "not configured"}
               </span>
             </li>
+            <li>
+              <strong>Solana Escrow</strong> ({status.solana?.network || "devnet"}) —{" "}
+              <span className={status.solana?.configured ? "demo-ok" : "demo-warn"}>
+                {status.solana?.configured ? "configured" : "not configured"}
+              </span>
+              {status.solana?.treasuryBalanceSol != null
+                ? ` · treasury ${status.solana.treasuryBalanceSol} SOL`
+                : ""}
+            </li>
           </ul>
-        )}
+        ) : null}
       </section>
 
       <section className="panel">
@@ -118,7 +132,7 @@ export default function DemoPage() {
         </ol>
         <div className="cta-row" style={{ marginTop: "1rem" }}>
           <Link className="btn btn-primary" href="/dashboard">
-            Try it on the dashboard
+            Try it in the studio
           </Link>
         </div>
       </section>
@@ -126,8 +140,7 @@ export default function DemoPage() {
       <section className="panel">
         <h2>Panorama sample playback</h2>
         <p className="muted">
-          Demo creator video from the Panorama catalog (<code>pub_ratemyvideo</code>). Falls back to the TopNews pilot
-          until the RMV showcase is deployed on market-api.
+          Demo creator video from the Panorama catalog (<code>pub_ratemyvideo</code>).
         </p>
         <PanoramaDemoPlayer />
       </section>
@@ -135,8 +148,8 @@ export default function DemoPage() {
       <section className="panel">
         <h2>Comment Protocol thread target</h2>
         <p className="muted">
-          Each review request maps to a URL target. Reviews are canonical{" "}
-          <code>comment.v1</code> documents with wallet signatures.
+          Each review request maps to a canonical URL target. Reviews are signed{" "}
+          <code>comment.v1</code> documents.
         </p>
         <pre className="demo-code">{`target.type = "url"
 target.id   = "https://ratemyvideo.xyz/review-requests/{requestId}"

@@ -8,18 +8,18 @@ export function LandingSections() {
           <h2>why creators use this</h2>
           <p className="muted">reduce guesswork before posting or spending on distribution.</p>
           <ul>
-            <li>weighted scoring on hook, pacing, clarity, emotion, conversion</li>
-            <li>drop-off signal: would people keep watching?</li>
-            <li>benchmark + readiness summaries in one place</li>
+            <li>weighted scoring on hook, pacing, clarity, emotion, and conversion</li>
+            <li>drop-off signal: would viewers keep watching?</li>
+            <li>AI summaries and readiness scores in one workspace</li>
           </ul>
         </article>
         <article className="card">
-          <h2>for teams & brands</h2>
+          <h2>for teams &amp; brands</h2>
           <p className="muted">replace ad-hoc focus groups with faster iterations.</p>
           <ul>
-            <li>A/B tests for full cuts and hooks</li>
-            <li>thumbnail + title click tests</li>
-            <li>exportable notes for editing workflows</li>
+            <li>A/B tests for full cuts and opening hooks</li>
+            <li>thumbnail + title click tests with live vote tallies</li>
+            <li>exportable Premiere marker CSVs for editors</li>
           </ul>
         </article>
       </section>
@@ -28,23 +28,23 @@ export function LandingSections() {
         <h2>how it works</h2>
         <ol>
           <li>
-            <strong>connect account</strong> with Privy and open the dashboard.
+            <strong>sign in</strong> with Privy and enter the studio.
           </li>
           <li>
-            <strong>upload cut</strong>, define goals, and choose reviewer count / template.
+            <strong>upload a cut</strong>, set goals, choose full-video or hook-only review, and optionally attach a
+            Solana bounty.
           </li>
           <li>
-            <strong>collect signal</strong> from reviewers, then compare variants and apply edits.
+            <strong>collect signal</strong> from peer reviewers, compare variants, and ship the strongest edit.
           </li>
         </ol>
       </section>
 
       <section className="section card">
-        <h2>product today</h2>
+        <h2>built-in reviewer incentives</h2>
         <p>
-          ratemyvideo.xyz combines creator workflows, reviewer intelligence, and market mechanics in one interface.
-          KYC + payout rails (Solana/Privy/Stripe) are scaffolded, and the dashboard already supports structured review
-          templates, hook testing, A/B tests, summaries, and settlements.
+          ratemyvideo.xyz pairs structured creator workflows with portable reviewer reputation, Comment Protocol signed
+          threads, Panorama creator playback, and Solana/Privy bounty escrow &amp; settlement.
         </p>
       </section>
 
@@ -53,26 +53,26 @@ export function LandingSections() {
           <h2>creator stack</h2>
           <p>run your pre-launch loop in one place.</p>
           <ul>
-            <li>campaign testing + readiness scores</li>
-            <li>edit suggestions + benchmark snapshots</li>
-            <li>bounty funding and settlement controls</li>
+            <li>A/B cut testing + readiness scores</li>
+            <li>cached AI feedback summaries + Premiere export</li>
+            <li>Solana bounty funding and winner settlement</li>
           </ul>
         </article>
         <article className="card" id="reviewers">
           <h2>reviewer stack</h2>
-          <p>build portable reputation from higher-quality feedback.</p>
+          <p>build portable reputation from constructive critiques.</p>
           <ul>
-            <li>structured scoring + credibility growth</li>
-            <li>profile specialties and payout rails</li>
-            <li>live sessions, chat, and discovery visibility</li>
+            <li>structured scoring + credibility tracking</li>
+            <li>reviewer specialties and Solana payout wallets</li>
+            <li>signed feedback threads via Comment Protocol</li>
           </ul>
         </article>
       </section>
 
       <footer className="section footer" id="campaign">
         <p>
-          ratemyvideo · <Link href="/dashboard">dashboard</Link> · <Link href="/discover">discover</Link> ·{" "}
-          <Link href="/privacy">privacy</Link> · <Link href="/terms">terms</Link> · <Link href="/admin">admin</Link>
+          ratemyvideo.xyz · <Link href="/dashboard">dashboard</Link> · <Link href="/discover">discover</Link> ·{" "}
+          <Link href="/demo">demo</Link> · <Link href="/privacy">privacy</Link> · <Link href="/terms">terms</Link>
         </p>
       </footer>
     </>

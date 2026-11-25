@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePrivy } from "@privy-io/react-auth";
 
 async function createServerSession(payload) {
@@ -20,28 +20,60 @@ export function HomePrivyActions() {
   const privy = usePrivy();
   const [connecting, setConnecting] = useState(false);
   const [err, setErr] = useState("");
+  const pendingRedirectRef = useRef(false);
+
+  // Sync server session automatically once Privy finishes login and updates `privy.user`
+  useEffect(() => {
+    if (!pendingRedirectRef.current) return;
+    if (!privy.ready || !privy.authenticated || !privy.user?.id) return;
+    pendingRedirectRef.current = false;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const accessToken = (await privy.getAccessToken?.()) || "";
+        await createServerSession({
+          privyUserId: privy.user.id,
+          email: privy.user.email?.address ?? "",
+          wallet: privy.user.wallet?.address ?? "",
+          accessToken,
+        });
+        if (!cancelled) {
+          window.location.href = "/dashboard";
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setErr(e?.message || "Could not create session");
+          setConnecting(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [privy.ready, privy.authenticated, privy.user, privy]);
 
   async function connectAccount() {
     setErr("");
     setConnecting(true);
     try {
-      if (!privy.authenticated) {
-        await privy.login();
-      }
-      const u = privy.user;
-      if (u?.id) {
+      if (privy.authenticated && privy.user?.id) {
         const accessToken = (await privy.getAccessToken?.()) || "";
         await createServerSession({
-          privyUserId: u.id,
-          email: u.email?.address ?? "",
-          wallet: u.wallet?.address ?? "",
+          privyUserId: privy.user.id,
+          email: privy.user.email?.address ?? "",
+          wallet: privy.user.wallet?.address ?? "",
           accessToken,
         });
         window.location.href = "/dashboard";
+        return;
       }
+      pendingRedirectRef.current = true;
+      await privy.login();
     } catch (e) {
-      setErr(e?.message || "Could not connect");
-    } finally {
+      pendingRedirectRef.current = false;
+      setErr(e?.message || "Sign-in cancelled or failed");
       setConnecting(false);
     }
   }
@@ -61,17 +93,22 @@ export function HomePrivyActions() {
     <div className="home-privy-actions">
       {privy.authenticated ? (
         <button className="btn btn-secondary" type="button" onClick={logout}>
-          Logout
+          Sign out
         </button>
       ) : (
-        <button className="btn btn-secondary" type="button" onClick={connectAccount} disabled={connecting}>
-          {connecting ? "Connecting…" : "Privy login"}
+        <button
+          className="btn btn-secondary"
+          type="button"
+          onClick={connectAccount}
+          disabled={connecting || !privy.ready}
+        >
+          {connecting ? "Connecting…" : "Sign in"}
         </button>
       )}
       {privy.authenticated ? (
-        <p className="auth-status">
+        <span className="auth-status" style={{ marginTop: 0 }}>
           Signed in{privy.user?.email?.address ? ` as ${privy.user.email.address}` : ""}
-        </p>
+        </span>
       ) : null}
       {err ? (
         <p className="msg error" role="alert">

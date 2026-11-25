@@ -1,24 +1,24 @@
 import { NextResponse } from "next/server";
 import { hasDatabase } from "@/lib/db/client";
+import { checkRateLimit } from "@/lib/security/rateLimit";
+import { rateLimitKey } from "@/lib/api/helpers";
 
-export async function GET() {
+export async function GET(req) {
+  if (!checkRateLimit(rateLimitKey(req, "rmv_health"), 120, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
   const warnings = [];
   if (!(process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim()) {
-    warnings.push("NEXT_PUBLIC_PRIVY_APP_ID missing.");
+    warnings.push("Auth client not configured.");
   }
-  if (!process.env.DATABASE_URL) warnings.push("DATABASE_URL missing; in-memory only.");
-  if (!process.env.BLOB_READ_WRITE_TOKEN) warnings.push("BLOB_READ_WRITE_TOKEN missing; uploads disabled.");
-  if (!(process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL || "").trim() && process.env.NODE_ENV === "production") {
-    warnings.push("NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL missing; comment protocol uses production default.");
-  }
-  if (!(process.env.NEXT_PUBLIC_PANORAMA_MARKET_API || "").trim()) {
-    warnings.push("NEXT_PUBLIC_PANORAMA_MARKET_API missing; Panorama playback/ads disabled.");
-  }
-  if (!(process.env.PANORAMA_API_KEY || "").trim()) {
-    warnings.push("PANORAMA_API_KEY missing; server-side Panorama video registration disabled.");
-  }
-  if (!process.env.SESSION_SECRET && process.env.NODE_ENV === "production") {
-    warnings.push("SESSION_SECRET should be set in production.");
+  if (!hasDatabase()) warnings.push("Running in in-memory mode (no persistent database).");
+  if (!process.env.BLOB_READ_WRITE_TOKEN) warnings.push("Video blob storage not configured.");
+  if (
+    process.env.NODE_ENV === "production" &&
+    String(process.env.SESSION_SECRET || "").trim().length < 32
+  ) {
+    warnings.push("Session signing key is missing or too short for production.");
   }
 
   return NextResponse.json({
@@ -26,6 +26,7 @@ export async function GET() {
     stack: "nextjs",
     service: "ratemyvideo-xyz",
     hasDatabase: hasDatabase(),
+    warningsCount: warnings.length,
     warnings,
     timestamp: new Date().toISOString(),
   });

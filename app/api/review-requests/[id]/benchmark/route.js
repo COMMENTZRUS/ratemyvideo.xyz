@@ -1,20 +1,20 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/security/rateLimit";
+import { rateLimitKey } from "@/lib/api/helpers";
 import {
   getReviewRequestById,
-  benchmarkPercentileForRequest,
+  computeBenchmarkPercentileForRequest,
   listReviewTemplates,
 } from "@/lib/db/repositories";
 
 export async function GET(req, context) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_bmk_get:${ip}`, 120, 60_000)) {
-    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
   const session = await getSession();
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!checkRateLimit(rateLimitKey(req, "rmv_bmk_get", session.userId), 60, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const { id } = await context.params;
   const request = await getReviewRequestById(id);
@@ -25,11 +25,14 @@ export async function GET(req, context) {
   const templates = await listReviewTemplates();
   const t = templates.find((x) => x.slug === slug);
   const cohort = t?.category || slug;
-  const benchmark = benchmarkPercentileForRequest(id, cohort);
+  const benchmark = await computeBenchmarkPercentileForRequest(id, cohort);
   return NextResponse.json({
     requestId: id,
     templateSlug: slug,
     ...benchmark,
-    headline: `Your video scores higher than ${benchmark.percentile}% of similar ${cohort} videos (illustrative).`,
+    headline:
+      benchmark.percentile !== null
+        ? `Your video scores at the ${benchmark.percentile}th percentile across ${benchmark.sampleSize} scored requests.`
+        : benchmark.note,
   });
 }

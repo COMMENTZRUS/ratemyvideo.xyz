@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
+    "test": "node --test tests/*.test.mjs",
     "smoke": "node scripts/smoke.mjs",
     "sync:vercel-env": "node scripts/sync-vercel-public-env.mjs",
     "panorama:token": "node scripts/obtain-panorama-token.mjs"

@@ -1,63 +1,163 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { SiteHeader } from "@/components/SiteHeader";
 import { ProtocolThread } from "@/components/ProtocolThread.jsx";
+import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+
+const DIMS = ["hook", "pacing", "clarity", "emotion", "conversion"];
 
 export function ReviewRequestPublicClient({ requestId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(
+    async (signal) => {
+      setLoading(true);
+      setError("");
+      try {
+        const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/public`, {
+          credentials: "include",
+          signal,
+        });
+        const j = await res.json().catch(() => ({}));
+        if (signal?.aborted) return;
+        if (!res.ok) {
+          setError(j.error || "Review request not found.");
+          return;
+        }
+        setData(j);
+      } catch (e) {
+        if (!signal?.aborted) setError(e?.message || "Could not load review request.");
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [requestId],
+  );
 
   useEffect(() => {
-    (async () => {
-      const res = await fetch(`/api/review-requests/${requestId}/public`);
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(j.error || "Not found");
-        return;
-      }
-      setData(j);
-    })();
-  }, [requestId]);
+    const ac = new AbortController();
+    void load(ac.signal);
+    return () => ac.abort();
+  }, [load]);
 
-  if (error) return <p className="muted">{error}</p>;
-  if (!data) return <p className="muted">Loading review request…</p>;
+  if (loading) {
+    return (
+      <div className="site">
+        <SiteHeader />
+        <p className="muted">Loading review request…</p>
+      </div>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <div className="site">
+        <SiteHeader />
+        <section className="panel">
+          <h1>Unavailable</h1>
+          <p className="msg error" role="alert">
+            {error || "Review request not found."}
+          </p>
+          <p style={{ marginTop: "0.75rem" }}>
+            <Link href="/discover" className="btn btn-secondary">
+              Browse Discover
+            </Link>
+          </p>
+        </section>
+      </div>
+    );
+  }
+
+  const req = data.request;
 
   return (
-    <div>
-      <p>
-        <Link href="/">← Home</Link> · <Link href="/demo">Protocol demo</Link>
-      </p>
-      <h1>{data.request.title || "Review request"}</h1>
-      {data.request.brief ? <p>{data.request.brief}</p> : null}
-      {data.bounty ? (
-        <p className="muted">
-          Bounty: {(data.bounty.amount_cents / 100).toFixed(2)} {data.bounty.currency || "USD"} · status {data.bounty.status}
-        </p>
-      ) : null}
-      <section className="panel" style={{ marginTop: 16 }}>
-        <h2>Comment Protocol thread</h2>
-        <ProtocolThread requestId={requestId} reviews={data.reviews} allowInteract />
+    <div className="site">
+      <SiteHeader />
+      <section className="hero section">
+        <div className="item-card__head">
+          <div>
+            <h1 style={{ marginBottom: "0.4rem" }}>{req.title || "Review request"}</h1>
+            <div className="cta-row" style={{ marginBottom: "0.5rem" }}>
+              <span className={req.status === "open" ? "badge badge--ok" : "badge badge--muted"}>
+                {req.status}
+              </span>
+              <span className="badge">
+                {req.reviewMode === "hook" ? `Hook clip (${req.hookSeconds}s)` : "Full video"}
+              </span>
+              <span className="badge">
+                {data.reviews.length} / {req.reviewerTarget || 10} reviews
+              </span>
+              {data.bounty ? (
+                <span className="badge badge--warn">
+                  Bounty ${(Number(data.bounty.amount_cents || 0) / 100).toFixed(2)} ({data.bounty.status})
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <Link href="/dashboard" className="btn btn-primary btn-sm">
+            Review in Studio
+          </Link>
+        </div>
+
+        {req.brief ? <p className="lede">{req.brief}</p> : null}
+
+        {req.panoramaVideoId || req.blobUrl ? (
+          <PanoramaCreatorVideo
+            panoramaVideoId={req.panoramaVideoId || ""}
+            rmvVideoId={req.videoId || ""}
+            fallbackBlobUrl={req.blobUrl || ""}
+            title={req.title || "Video"}
+            reviewMode={req.reviewMode || "full"}
+            hookSeconds={req.hookSeconds || 10}
+          />
+        ) : null}
       </section>
-      <section className="panel" style={{ marginTop: 16 }}>
+
+      <section className="panel">
         <h2>Structured reviews ({data.reviews.length})</h2>
         {data.reviews.length === 0 ? (
           <p className="muted">No scored reviews yet.</p>
         ) : (
-          <ul>
-            {data.reviews.map((r) => (
-              <li key={r.id} style={{ marginBottom: 12 }}>
-                <div className="muted">
-                  {r.commitmentStatus ? `On-chain: ${r.commitmentStatus}` : "On-chain: pending sync"}
+          data.reviews.map((r) => (
+            <div key={r.id} className="item-card">
+              <div className="item-card__head">
+                <span className="muted">
+                  <strong>{r.reviewerHandle || "reviewer"}</strong>
+                  {r.keepWatching ? ` · Keep watching: ${r.keepWatching}` : ""}
+                </span>
+                <span className="badge badge--muted">
+                  {r.commitmentStatus ? `on-chain: ${r.commitmentStatus}` : "off-chain proof"}
+                </span>
+              </div>
+              {r.scores ? (
+                <div className="score-pills">
+                  {DIMS.map((d) =>
+                    r.scores[d] ? (
+                      <span key={d} className="badge">
+                        {d}: {r.scores[d]}/5
+                      </span>
+                    ) : null,
+                  )}
                 </div>
-                <div>{r.body}</div>
-                {r.scores ? (
-                  <pre style={{ fontSize: "0.8rem" }}>{JSON.stringify(r.scores, null, 2)}</pre>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+              ) : null}
+              <p style={{ margin: "0.35rem 0 0", whiteSpace: "pre-wrap" }}>{r.body}</p>
+            </div>
+          ))
         )}
+      </section>
+
+      <section className="panel">
+        <h2>Comment Protocol thread</h2>
+        <ProtocolThread
+          requestId={requestId}
+          reviews={data.reviews}
+          allowInteract
+          onProofSynced={() => void load()}
+        />
       </section>
     </div>
   );
