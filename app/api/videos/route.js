@@ -1,44 +1,54 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
-import { createVideo, listVideosForUser } from "@/lib/db/repositories";
+import { createVideo, listVideosForUser, updateVideoPanoramaId } from "@/lib/db/repositories";
 import { uploadAndRegisterPanoramaVideo } from "@/lib/panorama/server";
 import { checkRateLimit } from "@/lib/security/rateLimit";
+import { isSafeVideoBlobUrl, parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 
 const postSchema = z.object({
-  storageKey: z.string().min(1),
-  blobUrl: z.string().optional().default(""),
-  title: z.string().min(1).max(500),
+  storageKey: z.string().trim().min(1).max(300),
+  blobUrl: z.string().trim().max(4000).optional().default(""),
+  title: z.string().trim().min(1, "Video title is required").max(500),
   description: z.string().max(5000).optional().default(""),
-  mimeType: z.string().optional().default("video/mp4"),
-  filename: z.string().optional(),
-  dataBase64: z.string().optional(),
+  mimeType: z.string().max(120).optional().default("video/mp4"),
+  filename: z.string().max(255).optional(),
+  dataBase64: z.string().max(6_000_000).optional(),
 });
 
 export async function GET(req) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_videos_get:${ip}`, 120, 60_000)) {
-    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
   const session = await getSession();
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!checkRateLimit(rateLimitKey(req, "rmv_videos_get", session.userId), 120, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const rows = await listVideosForUser(session.userId);
   return NextResponse.json({ videos: rows });
 }
 
 export async function POST(req) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_videos_post:${ip}`, 40, 60_000)) {
-    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
   const session = await getSession();
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const json = await req.json();
-  const body = postSchema.parse(json);
+  if (!checkRateLimit(rateLimitKey(req, "rmv_videos_post", session.userId), 40, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
+  const parsed = await parseJsonBody(req, postSchema);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
+
+  // Ensure storageKey belongs to this user
+  const expectedPrefix = `rmv/${session.userId}/`;
+  if (!body.storageKey.startsWith(expectedPrefix) || body.storageKey.includes("..")) {
+    return NextResponse.json({ error: "Invalid storageKey for current user" }, { status: 400 });
+  }
+  if (body.blobUrl && !isSafeVideoBlobUrl(body.blobUrl)) {
+    return NextResponse.json({ error: "blobUrl must be a valid https:// URL" }, { status: 400 });
+  }
 
   let video = await createVideo({
     userId: session.userId,
@@ -58,17 +68,19 @@ export async function POST(req) {
   });
 
   if (panorama.ok && panorama.panoramaVideoId) {
-    const { updateVideoPanoramaId } = await import("@/lib/db/repositories");
     const updated = await updateVideoPanoramaId(video.id, session.userId, panorama.panoramaVideoId);
     if (updated) video = updated;
   }
 
-  return NextResponse.json({
-    video,
-    panorama: panorama.skipped
-      ? { skipped: true, reason: panorama.reason }
-      : panorama.ok
-        ? { ok: true, panoramaVideoId: panorama.panoramaVideoId }
-        : { ok: false, error: panorama.error },
-  });
+  return NextResponse.json(
+    {
+      video,
+      panorama: panorama.skipped
+        ? { skipped: true, reason: panorama.reason }
+        : panorama.ok
+          ? { ok: true, panoramaVideoId: panorama.panoramaVideoId }
+          : { ok: false, error: panorama.error },
+    },
+    { status: 201 },
+  );
 }

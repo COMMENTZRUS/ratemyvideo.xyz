@@ -1,14 +1,28 @@
 import { ReviewRequestPublicClient } from "@/components/ReviewRequestPublicClient.jsx";
+import { getReviewRequestById, getVideoById } from "@/lib/db/repositories";
 
-export const metadata = {
-  title: "Review request · ratemyvideo.xyz",
-};
+export async function generateMetadata({ params }) {
+  const { id } = await params;
+  try {
+    const req = await getReviewRequestById(id);
+    if (req) {
+      const vid = await getVideoById(req.video_id || req.videoId);
+      if (vid && (vid.is_public || vid.isPublic || req.status === "open")) {
+        return {
+          title: vid.title || "Review request",
+          description: req.goals || "Peer video review request on RateMyVideo.xyz",
+        };
+      }
+    }
+  } catch {
+    // fall back to generic metadata
+  }
+  return {
+    title: "Review request",
+  };
+}
 
 export default async function ReviewRequestPage({ params }) {
   const { id } = await params;
-  return (
-    <main className="container" style={{ padding: "2rem 1rem" }}>
-      <ReviewRequestPublicClient requestId={id} />
-    </main>
-  );
+  return <ReviewRequestPublicClient requestId={id} />;
 }

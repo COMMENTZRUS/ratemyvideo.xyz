@@ -1,11 +1,28 @@
 /** @type {import('next').NextConfig} */
 const commentProtocolOrigin =
-  process.env.COMMENT_PROTOCOL_API_URL || process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL || "https://commentprotocol.com";
+  process.env.COMMENT_PROTOCOL_API_URL ||
+  process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL ||
+  "https://commentprotocol.com";
+
+const cspHeader = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://auth.privy.io https://challenges.cloudflare.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob: https:",
+  "font-src 'self' data: https:",
+  "connect-src 'self' https: wss:",
+  "frame-src 'self' https://auth.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
 
 const nextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   async rewrites() {
-    if (process.env.NODE_ENV !== "development") return [];
     return [
       {
         source: "/api/comment-protocol/:path*",
@@ -23,7 +40,15 @@ const nextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
             key: "Permissions-Policy",
-            value: "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+            value: "camera=(), microphone=(), geolocation=()",
+          },
+          {
+            key: "Strict-Transport-Security",
+            value: "max-age=63072000; includeSubDomains; preload",
+          },
+          {
+            key: "Content-Security-Policy",
+            value: cspHeader,
           },
         ],
       },

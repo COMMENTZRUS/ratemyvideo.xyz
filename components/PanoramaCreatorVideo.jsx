@@ -7,7 +7,9 @@ import {
   fetchVideoPlaybackByRmvId,
   getPanoramaPlacementId,
   getPanoramaPublisherId,
+  resolvePanoramaAssetUrl,
 } from "@/lib/panoramaMarket";
+import { hookClipUrl } from "@/lib/rmv/hookClip";
 
 const MILESTONES = [
   { m: "q25", at: 0.25 },
@@ -16,18 +18,46 @@ const MILESTONES = [
   { m: "complete", at: 0.995 },
 ];
 
+function isSafeHttp(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url.trim());
+}
+
+function buildFallbackManifest({ fallbackBlobUrl, title, reviewMode, hookSeconds }) {
+  if (!isSafeHttp(fallbackBlobUrl)) return null;
+  const src =
+    reviewMode === "hook" ? hookClipUrl(fallbackBlobUrl, hookSeconds) || fallbackBlobUrl : fallbackBlobUrl;
+  return {
+    videoId: "direct-blob",
+    title: title || "Video",
+    sources: [{ src, type: "video/mp4" }],
+    adSlots: [],
+    isDirectFallback: true,
+  };
+}
+
 /**
- * @param {{ panoramaVideoId?: string, rmvVideoId?: string, publisherId?: string, placementId?: string, compact?: boolean }} props
+ * Resilient creator video player:
+ * - Tries Panorama playback (panoramaVideoId -> rmvVideoId -> initialManifest)
+ * - Seamlessly falls back to direct Vercel Blob playback if Panorama is unavailable
+ * - Enforces hook-only window (`reviewMode === "hook"`, `hookSeconds`)
+ * - Never unmounts on end (shows Replay button)
+ * - Auto-skips ads on media error so broken ad creatives never deadlock playback
  */
 export default function PanoramaCreatorVideo({
   panoramaVideoId = "",
   rmvVideoId = "",
+  fallbackBlobUrl = "",
+  title = "",
+  reviewMode = "full",
+  hookSeconds = 10,
+  initialManifest = null,
   publisherId = getPanoramaPublisherId(),
   placementId = getPanoramaPlacementId(),
   compact = false,
 }) {
   const videoRef = useRef(null);
-  const adStartedAt = useRef(0);
+  const adElapsedRef = useRef(0);
+  const lastAdTickRef = useRef(0);
   const fired = useRef(new Set());
   const playedSlotIds = useRef(new Set());
   const contentResumeAt = useRef(0);
@@ -36,11 +66,15 @@ export default function PanoramaCreatorVideo({
     [],
   );
 
-  const [manifest, setManifest] = useState(null);
-  const [phase, setPhase] = useState("loading");
+  const [manifest, setManifest] = useState(initialManifest);
+  const [phase, setPhase] = useState(initialManifest ? "content" : "loading");
   const [error, setError] = useState(null);
   const [activeSlot, setActiveSlot] = useState(null);
   const [adElapsedSec, setAdElapsedSec] = useState(0);
+  const [hookEnded, setHookEnded] = useState(false);
+
+  const isHookMode = reviewMode === "hook";
+  const hookLimit = Math.min(120, Math.max(3, Number(hookSeconds) || 10));
 
   const adPolicy = manifest?.adPolicy || {
     skipAfterSec: 5,
@@ -59,7 +93,8 @@ export default function PanoramaCreatorVideo({
 
   const startAd = useCallback((slot) => {
     fired.current.clear();
-    adStartedAt.current = Date.now();
+    adElapsedRef.current = 0;
+    lastAdTickRef.current = 0;
     setAdElapsedSec(0);
     setActiveSlot(slot);
     setPhase("ad");
@@ -68,40 +103,82 @@ export default function PanoramaCreatorVideo({
   const startContent = useCallback((resumeAt = 0) => {
     contentResumeAt.current = resumeAt;
     setActiveSlot(null);
+    setHookEnded(false);
     setPhase("content");
     fired.current.clear();
   }, []);
 
   useEffect(() => {
     let cancelled = false;
+    // Reset all playback state whenever target video changes
+    fired.current.clear();
+    playedSlotIds.current.clear();
+    contentResumeAt.current = 0;
+    setError(null);
+    setActiveSlot(null);
+    setHookEnded(false);
+
+    if (initialManifest) {
+      setManifest(initialManifest);
+      const preroll = initialManifest.adSlots?.find((s) => s.slotType === "preroll");
+      if (preroll) startAd(preroll);
+      else startContent(0);
+      return;
+    }
+
+    setPhase("loading");
+    setManifest(null);
+
     void (async () => {
       let data = null;
       if (panoramaVideoId) {
         data = await fetchVideoPlayback(panoramaVideoId);
-      } else if (rmvVideoId) {
+      }
+      if (!data && rmvVideoId) {
         data = await fetchVideoPlaybackByRmvId(rmvVideoId);
       }
       if (cancelled) return;
+
       if (!data) {
-        setError("Playback unavailable");
+        const fb = buildFallbackManifest({ fallbackBlobUrl, title, reviewMode, hookSeconds: hookLimit });
+        if (fb) {
+          setManifest(fb);
+          startContent(0);
+          return;
+        }
+        setError("Video playback is currently unavailable.");
         setPhase("error");
         return;
       }
+
       setManifest(data);
       const preroll = data.adSlots?.find((s) => s.slotType === "preroll");
       if (preroll) startAd(preroll);
       else startContent(0);
     })();
+
     return () => {
       cancelled = true;
     };
-  }, [panoramaVideoId, rmvVideoId, startAd, startContent]);
+  }, [
+    panoramaVideoId,
+    rmvVideoId,
+    fallbackBlobUrl,
+    title,
+    reviewMode,
+    hookLimit,
+    initialManifest,
+    startAd,
+    startContent,
+  ]);
 
   const emitMilestone = useCallback(
     async (slot, milestone, ctx) => {
-      if (!manifest) return;
+      if (!manifest || manifest.isDirectFallback) return;
       const key = `${slot.slotId}:${milestone}`;
       if (fired.current.has(key)) return;
+      // Add synchronously BEFORE awaiting to prevent duplicate fires on rapid timeupdate events
+      fired.current.add(key);
       const result = await emitPanoramaVideoMilestone({
         placementId: slot.placementId || placementId,
         publisherId: manifest.creatorId || publisherId,
@@ -114,7 +191,9 @@ export default function PanoramaCreatorVideo({
         correlationId,
         context: ctx,
       });
-      if (result.ok) fired.current.add(key);
+      if (!result.ok) {
+        fired.current.delete(key);
+      }
     },
     [manifest, placementId, publisherId, correlationId],
   );
@@ -130,11 +209,18 @@ export default function PanoramaCreatorVideo({
     }
   }, [activeSlot, startContent]);
 
-  const onAdTime = useCallback(async () => {
+  const onAdTime = useCallback(() => {
     const v = videoRef.current;
-    if (!v || !activeSlot || phase !== "ad") return;
-    const elapsed = (Date.now() - adStartedAt.current) / 1000;
+    if (!v || !activeSlot || phase !== "ad" || v.paused) return;
+    const now = Date.now();
+    if (lastAdTickRef.current > 0) {
+      const delta = Math.min(1, (now - lastAdTickRef.current) / 1000);
+      adElapsedRef.current += delta;
+    }
+    lastAdTickRef.current = now;
+    const elapsed = adElapsedRef.current;
     setAdElapsedSec(elapsed);
+
     if (adPolicy.maxAdDurationSec > 0 && elapsed >= adPolicy.maxAdDurationSec) {
       finishAd();
       return;
@@ -142,13 +228,26 @@ export default function PanoramaCreatorVideo({
     if (!v.duration || !Number.isFinite(v.duration)) return;
     const p = v.currentTime / v.duration;
     for (const { m, at } of MILESTONES) {
-      if (p >= at) await emitMilestone(activeSlot, m, { currentTime: v.currentTime, duration: v.duration });
+      if (p >= at) {
+        void emitMilestone(activeSlot, m, { currentTime: v.currentTime, duration: v.duration });
+      }
     }
   }, [activeSlot, phase, adPolicy.maxAdDurationSec, emitMilestone, finishAd]);
 
   const onContentTime = useCallback(() => {
     const v = videoRef.current;
-    if (!v || phase !== "content" || !manifest || !v.duration) return;
+    if (!v || phase !== "content" || !manifest) return;
+
+    // Enforce hook-only review window
+    if (isHookMode && v.currentTime >= hookLimit) {
+      v.pause();
+      v.currentTime = hookLimit;
+      setHookEnded(true);
+      setPhase("done");
+      return;
+    }
+
+    if (!v.duration || !Number.isFinite(v.duration)) return;
     const progress = v.currentTime / v.duration;
     for (const slot of slotsByType.midroll) {
       if (playedSlotIds.current.has(slot.slotId)) continue;
@@ -160,7 +259,7 @@ export default function PanoramaCreatorVideo({
         break;
       }
     }
-  }, [phase, manifest, slotsByType.midroll, adPolicy.defaultMidrollAtPercent, startAd]);
+  }, [phase, manifest, isHookMode, hookLimit, slotsByType.midroll, adPolicy.defaultMidrollAtPercent, startAd]);
 
   const onVideoEnded = useCallback(() => {
     if (phase === "ad") {
@@ -169,12 +268,31 @@ export default function PanoramaCreatorVideo({
     }
     if (phase === "content") {
       const postroll = slotsByType.postroll.find((s) => !playedSlotIds.current.has(s.slotId));
-      if (postroll) startAd(postroll);
+      if (postroll && !isHookMode) startAd(postroll);
       else setPhase("done");
     }
-  }, [phase, finishAd, slotsByType.postroll, startAd]);
+  }, [phase, finishAd, slotsByType.postroll, startAd, isHookMode]);
 
-  useEffect(() => {
+  const onVideoError = useCallback(() => {
+    // If an ad fails to load/play, immediately skip to creator content so playback never deadlocks
+    if (phase === "ad") {
+      finishAd();
+      return;
+    }
+    // If Panorama content source fails and we have a Blob fallback, switch seamlessly
+    if (manifest && !manifest.isDirectFallback && isSafeHttp(fallbackBlobUrl)) {
+      const fb = buildFallbackManifest({ fallbackBlobUrl, title, reviewMode, hookSeconds: hookLimit });
+      if (fb) {
+        setManifest(fb);
+        setPhase("content");
+        return;
+      }
+    }
+    setError("Could not load this video file.");
+    setPhase("error");
+  }, [phase, finishAd, manifest, fallbackBlobUrl, title, reviewMode, hookLimit]);
+
+  const handleLoadedMetadata = useCallback(() => {
     const v = videoRef.current;
     if (!v || phase !== "content") return;
     if (contentResumeAt.current > 0) {
@@ -182,62 +300,112 @@ export default function PanoramaCreatorVideo({
       contentResumeAt.current = 0;
     }
     void v.play().catch(() => undefined);
-  }, [phase, activeSlot?.slotId]);
+  }, [phase]);
+
+  const replayContent = useCallback(() => {
+    setHookEnded(false);
+    setPhase("content");
+    const v = videoRef.current;
+    if (v) {
+      v.currentTime = 0;
+      void v.play().catch(() => undefined);
+    }
+  }, []);
 
   if (phase === "loading") {
-    return <div style={{ padding: compact ? 6 : 12, fontSize: 12, color: "#888" }}>Loading video…</div>;
+    return (
+      <div className="muted" style={{ padding: compact ? "0.5rem 0" : "0.75rem 0" }}>
+        Loading video…
+      </div>
+    );
   }
 
   if (phase === "error" || !manifest) {
-    if (error) {
-      return <div style={{ padding: compact ? 6 : 12, fontSize: 12, color: "#f87171" }}>{error}</div>;
-    }
-    return null;
+    return (
+      <div className="msg error" role="alert" style={{ marginTop: "0.5rem" }}>
+        {error || "Playback unavailable"}
+      </div>
+    );
   }
 
-  if (phase === "done") {
-    return null;
-  }
+  const isAd = phase === "ad" && Boolean(activeSlot);
+  const rawSources =
+    isAd && activeSlot.creative?.sources?.length ? activeSlot.creative.sources : manifest.sources || [];
+  const resolvedSources = rawSources
+    .map((s) => ({ ...s, src: resolvePanoramaAssetUrl(s.src) }))
+    .filter((s) => Boolean(s.src));
 
-  const isAd = phase === "ad" && activeSlot;
-  const sources = isAd && activeSlot.creative?.sources?.length ? activeSlot.creative.sources : manifest.sources;
   const canSkip = isAd && adElapsedSec >= adPolicy.skipAfterSec;
+  const skipRemaining = Math.max(0, Math.ceil(adPolicy.skipAfterSec - adElapsedSec));
 
   return (
     <div
       style={{
-        margin: compact ? "8px 0" : "12px 0 16px",
-        maxWidth: compact ? 420 : 640,
-        border: "1px solid #333",
-        borderRadius: 8,
+        margin: compact ? "0.5rem 0" : "0.75rem 0 1rem",
+        maxWidth: compact ? 480 : 680,
+        border: "1px solid rgba(102, 148, 174, 0.35)",
+        borderRadius: 12,
         overflow: "hidden",
-        background: "#111",
+        background: "#111820",
       }}
     >
-      <div style={{ padding: "4px 8px", fontSize: 10, color: "#ccc", background: "#222" }}>
-        {isAd ? `Ad · ${activeSlot.creative?.title || activeSlot.slotType}` : manifest.title}
-        {canSkip ? (
-          <button type="button" onClick={finishAd} style={{ float: "right", fontSize: 10, cursor: "pointer" }}>
-            Skip ad
-          </button>
-        ) : null}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 8,
+          padding: "0.4rem 0.7rem",
+          fontSize: "0.78rem",
+          color: "#dbe8f2",
+          background: "#1c2a36",
+        }}
+      >
+        <span>
+          {isAd
+            ? `Ad · ${activeSlot.creative?.title || activeSlot.slotType}`
+            : manifest.title || title || "Video"}
+          {!isAd && isHookMode ? ` · Hook clip (0:00–0:${String(hookLimit).padStart(2, "0")})` : ""}
+        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {isAd ? (
+            canSkip ? (
+              <button type="button" className="btn btn-sm btn-secondary" onClick={finishAd}>
+                Skip ad
+              </button>
+            ) : (
+              <span style={{ opacity: 0.8 }}>Skip in {skipRemaining}s</span>
+            )
+          ) : null}
+          {phase === "done" ? (
+            <button type="button" className="btn btn-sm btn-primary" onClick={replayContent}>
+              {hookEnded ? "Replay hook" : "Replay"}
+            </button>
+          ) : null}
+        </div>
       </div>
+
       <video
-        key={`${phase}-${activeSlot?.slotId || "content"}`}
+        key={`${isAd ? `ad-${activeSlot?.slotId}` : `content-${manifest.videoId}`}`}
         ref={videoRef}
-        style={{ width: "100%", display: "block", background: "#000" }}
-        controls
-        autoPlay
-        muted={Boolean(isAd)}
+        style={{ width: "100%", display: "block", background: "#000", maxHeight: compact ? 300 : 420 }}
+        controls={!isAd}
+        autoPlay={phase !== "done"}
+        muted={isAd}
         playsInline
+        onLoadedMetadata={handleLoadedMetadata}
+        onPause={() => {
+          lastAdTickRef.current = 0;
+        }}
         onTimeUpdate={() => {
-          if (phase === "ad") void onAdTime();
+          if (phase === "ad") onAdTime();
           if (phase === "content") onContentTime();
         }}
         onEnded={onVideoEnded}
+        onError={onVideoError}
       >
-        {sources.map((s) => (
-          <source key={s.src} src={s.src} type={s.type} />
+        {resolvedSources.map((s) => (
+          <source key={s.src} src={s.src} type={s.type || "video/mp4"} />
         ))}
       </video>
     </div>

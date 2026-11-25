@@ -1,110 +1,126 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import { SiteHeader } from "@/components/SiteHeader";
 import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
 
 export default function DiscoverPage() {
   const [videos, setVideos] = useState([]);
   const [reviewers, setReviewers] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [playingId, setPlayingId] = useState("");
 
   useEffect(() => {
+    const ac = new AbortController();
     (async () => {
+      setLoading(true);
       setErr("");
       try {
         const [vRes, rRes] = await Promise.all([
-          fetch("/api/discover/videos"),
-          fetch("/api/discover/reviewers"),
+          fetch("/api/discover/videos", { signal: ac.signal }),
+          fetch("/api/discover/reviewers", { signal: ac.signal }),
         ]);
+        if (ac.signal.aborted) return;
         const vj = await vRes.json().catch(() => ({}));
         const rj = await rRes.json().catch(() => ({}));
-        if (!vRes.ok) setErr(vj.error || "Could not load videos");
+        const errors = [];
+        if (!vRes.ok) errors.push(vj.error || "Could not load public videos");
+        if (!rRes.ok) errors.push(rj.error || "Could not load reviewer leaderboard");
+        if (errors.length) setErr(errors.join(" · "));
         setVideos(vj.videos || []);
         setReviewers(rj.reviewers || []);
       } catch (e) {
-        setErr(e?.message || "Load failed");
+        if (!ac.signal.aborted) setErr(e?.message || "Load failed");
+      } finally {
+        if (!ac.signal.aborted) setLoading(false);
       }
     })();
+    return () => ac.abort();
   }, []);
 
   return (
-    <div className="dashboard" style={{ maxWidth: 960, margin: "0 auto", padding: "1.5rem" }}>
-      <nav className="nav-top" style={{ marginBottom: "1rem" }}>
-        <Link href="/">Home</Link>
-        {" · "}
-        <Link href="/demo">Demo</Link>
-        {" · "}
-        <Link href="/dashboard">Dashboard</Link>
-      </nav>
+    <main className="site">
+      <SiteHeader />
       <h1>Discover</h1>
       <p className="muted">
-        Public videos creators opted into. Panorama-backed playback when registered; otherwise open the Blob link.
+        Public cuts shared by creators, plus top community reviewers ranked by completed critiques.
       </p>
-      {err ? <p className="msg error">{err}</p> : null}
+      {err ? (
+        <p className="msg error" role="alert">
+          {err}
+        </p>
+      ) : null}
 
       <section className="panel" style={{ marginTop: "1rem" }}>
         <h2>Public videos</h2>
-        {videos.length === 0 ? (
-          <p className="muted">None yet — mark a video public from the dashboard platform panel.</p>
+        {loading ? (
+          <p className="muted">Loading public videos…</p>
+        ) : videos.length === 0 ? (
+          <p className="muted">No public videos yet — creators can publish cuts from the My Videos tab.</p>
         ) : (
-          <ul>
-            {videos.map((v) => {
-              const panoramaId = pickPanoramaPlaybackId(v);
-              const canPlay = Boolean(panoramaId || v.id);
-              return (
-                <li key={v.id} style={{ marginBottom: "1rem" }}>
-                  <strong>{v.title}</strong>
-                  {canPlay ? (
-                    <>
-                      {" "}
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        style={{ fontSize: "0.85rem" }}
-                        onClick={() => setPlayingId((prev) => (prev === v.id ? "" : v.id))}
-                      >
-                        {playingId === v.id ? "Hide" : "Watch"}
-                      </button>
-                    </>
-                  ) : v.blob_url ? (
-                    <>
-                      {" "}
-                      <a href={v.blob_url} target="_blank" rel="noreferrer">
-                        Open
-                      </a>
-                    </>
-                  ) : null}
-                  <div className="muted" style={{ fontSize: "0.85rem" }}>
-                    {v.description}
+          videos.map((v) => {
+            const panoramaId = pickPanoramaPlaybackId(v);
+            const blobUrl = v.blob_url || "";
+            const isPlaying = playingId === v.id;
+            return (
+              <div key={v.id} className="item-card">
+                <div className="item-card__head">
+                  <div>
+                    <strong>{v.title}</strong>
+                    {v.creator_handle ? (
+                      <span className="muted" style={{ marginLeft: 8 }}>
+                        by {v.creator_handle}
+                      </span>
+                    ) : null}
+                    {v.description ? (
+                      <p className="muted" style={{ margin: "0.25rem 0 0" }}>
+                        {v.description}
+                      </p>
+                    ) : null}
                   </div>
-                  {playingId === v.id ? (
-                    <PanoramaCreatorVideo compact panoramaVideoId={panoramaId} rmvVideoId={v.id} />
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setPlayingId(isPlaying ? "" : v.id)}
+                  >
+                    {isPlaying ? "Hide" : "Watch"}
+                  </button>
+                </div>
+                {isPlaying ? (
+                  <PanoramaCreatorVideo
+                    compact
+                    panoramaVideoId={panoramaId}
+                    rmvVideoId={v.id}
+                    fallbackBlobUrl={blobUrl}
+                    title={v.title}
+                  />
+                ) : null}
+              </div>
+            );
+          })
         )}
       </section>
 
       <section className="panel" style={{ marginTop: "1rem" }}>
         <h2>Reviewer leaderboard</h2>
-        {reviewers.length === 0 ? (
+        {loading ? (
+          <p className="muted">Loading leaderboard…</p>
+        ) : reviewers.length === 0 ? (
           <p className="muted">No reviewer stats yet.</p>
         ) : (
           <ol>
             {reviewers.map((r, i) => (
-              <li key={r.user_id || i} style={{ marginBottom: "0.35rem" }}>
-                {r.email || r.user_id} — {r.reviews_completed ?? 0} reviews · credibility{" "}
+              <li key={`${r.handle || "rev"}-${i}`} style={{ marginBottom: "0.4rem" }}>
+                <strong>{r.handle || "reviewer"}</strong> — {r.reviews_completed ?? 0} reviews · credibility{" "}
                 {Number(r.credibility_score ?? 0).toFixed(1)}
+                {r.specialties ? <span className="muted"> · {r.specialties}</span> : null}
               </li>
             ))}
           </ol>
         )}
       </section>
-    </div>
+    </main>
   );
 }

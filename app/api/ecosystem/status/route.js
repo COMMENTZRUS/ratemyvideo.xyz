@@ -2,34 +2,35 @@ import { NextResponse } from "next/server";
 import { Connection, PublicKey, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import {
   getEscrowTreasuryAddress,
+  getSolanaNetwork,
   getSolanaRpcUrl,
   solanaConfigured,
   solanaPayoutsConfigured,
 } from "@/lib/solana/config.js";
-
-function cpBase() {
-  return (
-    process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL ||
-    process.env.COMMENT_PROTOCOL_API_URL ||
-    "https://commentprotocol.com"
-  ).replace(/\/$/, "");
-}
+import { getCommentProtocolServerOrigin } from "@/lib/commentProtocol/constants.js";
+import { checkRateLimit } from "@/lib/security/rateLimit";
+import { rateLimitKey } from "@/lib/api/helpers";
 
 function panBase() {
   return (
-    process.env.NEXT_PUBLIC_PANORAMA_MARKET_API ||
     process.env.PANORAMA_API_BASE_URL ||
+    process.env.NEXT_PUBLIC_PANORAMA_MARKET_API ||
     "https://panorama-market-api.vercel.app"
   ).replace(/\/$/, "");
 }
 
-export async function GET() {
+export async function GET(req) {
+  if (!checkRateLimit(rateLimitKey(req, "rmv_ecosystem_status"), 30, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
   const appId = (process.env.NEXT_PUBLIC_RMV_COMMENT_PROTOCOL_APP_ID || "ratemyvideo").trim();
   let commentProtocol = { ok: false, appId, status: 0 };
   try {
-    const res = await fetch(`${cpBase()}/api/v1/apps/${encodeURIComponent(appId)}/comments/recent?limit=1`, {
-      cache: "no-store",
-    });
+    const res = await fetch(
+      `${getCommentProtocolServerOrigin()}/api/v1/apps/${encodeURIComponent(appId)}/comments/recent?limit=1`,
+      { cache: "no-store", signal: AbortSignal.timeout(6_000) },
+    );
     commentProtocol = { ok: res.ok, appId, status: res.status };
   } catch {
     commentProtocol = { ok: false, appId, status: 0, error: "fetch_failed" };
@@ -43,7 +44,7 @@ export async function GET() {
   try {
     const res = await fetch(
       `${panBase()}/v1/creator-videos/by-external/ratemyvideo/showcase/playback`,
-      { cache: "no-store" },
+      { cache: "no-store", signal: AbortSignal.timeout(6_000) },
     );
     panorama.playbackOk = res.ok;
     panorama.playbackStatus = res.status;
@@ -53,10 +54,10 @@ export async function GET() {
   }
 
   const treasuryAddress = getEscrowTreasuryAddress();
-  let solana = {
+  const solana = {
     configured: solanaConfigured(),
     payoutsConfigured: solanaPayoutsConfigured(),
-    rpcUrl: getSolanaRpcUrl(),
+    network: getSolanaNetwork(),
     treasuryAddress: treasuryAddress || null,
     treasuryBalanceSol: null,
     treasuryBalanceOk: false,
@@ -68,8 +69,8 @@ export async function GET() {
       const sol = lamports / LAMPORTS_PER_SOL;
       solana.treasuryBalanceSol = Number(sol.toFixed(4));
       solana.treasuryBalanceOk = lamports > 0;
-    } catch (e) {
-      solana.error = e?.message || "balance_fetch_failed";
+    } catch {
+      solana.error = "balance_fetch_failed";
     }
   }
 

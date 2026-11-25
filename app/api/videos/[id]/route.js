@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/security/rateLimit";
+import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
+import { deleteVideoForUser } from "@/lib/db/repositories";
 import { updateVideoMeta } from "@/lib/db/platformRepositories";
 
 const patchSchema = z.object({
@@ -10,16 +12,18 @@ const patchSchema = z.object({
 });
 
 export async function PATCH(req, context) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_vid_patch:${ip}`, 60, 60_000)) {
-    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
   const session = await getSession();
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  if (!checkRateLimit(rateLimitKey(req, "rmv_vid_patch", session.userId), 60, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
   const { id } = await context.params;
-  const body = patchSchema.parse(await req.json());
+  const parsed = await parseJsonBody(req, patchSchema);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
+
   const result = await updateVideoMeta({
     userId: session.userId,
     videoId: id,
@@ -27,7 +31,24 @@ export async function PATCH(req, context) {
     parentVideoId: body.parentVideoId,
   });
   if (!result.ok) {
-    return NextResponse.json({ error: result.error }, { status: 404 });
+    const status = result.error === "Video not found" ? 404 : 400;
+    return NextResponse.json({ error: result.error }, { status });
   }
   return NextResponse.json({ video: result.video });
+}
+
+export async function DELETE(req, context) {
+  const session = await getSession();
+  if (!session?.userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!checkRateLimit(rateLimitKey(req, "rmv_vid_del", session.userId), 30, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+  const { id } = await context.params;
+  const removed = await deleteVideoForUser(id, session.userId);
+  if (!removed) {
+    return NextResponse.json({ error: "Video not found" }, { status: 404 });
+  }
+  return NextResponse.json({ ok: true, id });
 }

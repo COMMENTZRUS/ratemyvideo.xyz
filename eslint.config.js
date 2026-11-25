@@ -7,7 +7,22 @@ export default [
   },
   js.configs.recommended,
   {
-    files: ["**/*.{js,jsx,mjs}"],
+    files: ["app/api/**/*.js", "lib/**/*.js", "scripts/**/*.mjs", "tests/**/*.mjs", "next.config.mjs"],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+        ...globals.browser,
+      },
+      ecmaVersion: "latest",
+      sourceType: "module",
+    },
+    rules: {
+      "no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+    },
+  },
+  {
+    files: ["app/**/*.js", "components/**/*.{js,jsx}"],
+    ignores: ["app/api/**/*.js"],
     languageOptions: {
       globals: {
         ...globals.browser,
@@ -20,6 +35,7 @@ export default [
       },
     },
     rules: {
+      // Plain @eslint/js does not track JSX identifier references without eslint-plugin-react
       "no-unused-vars": "off",
     },
   },

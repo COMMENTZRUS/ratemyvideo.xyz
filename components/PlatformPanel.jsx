@@ -1,520 +1,308 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useSolanaWallets } from "@privy-io/react-auth/solana";
-import { SolanaFundButton } from "@/components/SolanaFundButton.jsx";
 
-export function PlatformPanel({ flash, videos, myRequests, refreshLists }) {
-  const [platformReqId, setPlatformReqId] = useState("");
-  const [platformVideoId, setPlatformVideoId] = useState("");
-  const [videoPublic, setVideoPublic] = useState(false);
-  const [reviewerBio, setReviewerBio] = useState("");
-  const [reviewerSpec, setReviewerSpec] = useState("");
-  const [webhookUrl, setWebhookUrl] = useState("");
-  const [liveSessionId, setLiveSessionId] = useState("");
-  const [liveMsg, setLiveMsg] = useState("");
-  const [liveFeed, setLiveFeed] = useState("");
-  const [bountyCents, setBountyCents] = useState(50000);
-  const [bidCents, setBidCents] = useState(1000);
-  const [predQuestion, setPredQuestion] = useState("Will this outperform median engagement?");
-  const [marketId, setMarketId] = useState("");
+function isSafeHttp(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url.trim());
+}
+
+export function PlatformPanel({ reviewerProfile, onRefresh, flash }) {
+  const { wallets } = useSolanaWallets();
+  const connectedSolana = wallets[0]?.address || "";
+
+  const [bio, setBio] = useState(reviewerProfile?.bio || "");
+  const [specialties, setSpecialties] = useState(reviewerProfile?.specialties || "");
   const [kycStatus, setKycStatus] = useState("not_started");
-  const [kycProvider, setKycProvider] = useState("mock");
   const [kycUrl, setKycUrl] = useState("");
   const [payoutHandle, setPayoutHandle] = useState("");
-  const { wallets } = useSolanaWallets();
   const [payoutAccounts, setPayoutAccounts] = useState([]);
-  const [ledgerPreview, setLedgerPreview] = useState("");
-  const [ttTitle, setTtTitle] = useState("Thumbnail test");
-  const [ttAUrl, setTtAUrl] = useState("https://");
-  const [ttAHead, setTtAHead] = useState("Title A");
-  const [ttBUrl, setTtBUrl] = useState("https://");
-  const [ttBHead, setTtBHead] = useState("Title B");
-
-  const loadProfile = useCallback(async () => {
-    const res = await fetch("/api/reviewer-profile", { credentials: "include" });
-    if (!res.ok) return;
-    const j = await res.json();
-    setReviewerBio(j.profile?.bio || "");
-    setReviewerSpec(j.profile?.specialties || "");
-  }, []);
+  const [ledger, setLedger] = useState([]);
+  const [loadingData, setLoadingData] = useState(true);
+  const [busy, setBusy] = useState("");
 
   useEffect(() => {
-    loadProfile();
-  }, [loadProfile]);
+    setBio(reviewerProfile?.bio || "");
+    setSpecialties(reviewerProfile?.specialties || "");
+  }, [reviewerProfile?.bio, reviewerProfile?.specialties]);
 
-  useEffect(() => {
-    (async () => {
-      const [kRes, pRes] = await Promise.all([
-        fetch("/api/kyc/status", { credentials: "include" }),
-        fetch("/api/payout-accounts", { credentials: "include" }),
+  const loadSettlementData = useCallback(async (signal) => {
+    setLoadingData(true);
+    try {
+      const [kRes, aRes, lRes] = await Promise.all([
+        fetch("/api/kyc/status", { credentials: "include", signal }),
+        fetch("/api/payout-accounts", { credentials: "include", signal }),
+        fetch("/api/wallet-ledger", { credentials: "include", signal }),
       ]);
+      if (signal?.aborted) return;
       if (kRes.ok) {
         const kj = await kRes.json();
         setKycStatus(kj.kyc?.status || "not_started");
-        setKycProvider(kj.kyc?.provider || "mock");
+        setKycUrl(kj.kyc?.details?.providerUrl || "");
       }
-      if (pRes.ok) {
-        const pj = await pRes.json();
-        setPayoutAccounts(pj.accounts || []);
+      if (aRes.ok) {
+        const aj = await aRes.json();
+        setPayoutAccounts(aj.accounts || []);
       }
-    })();
+      if (lRes.ok) {
+        const lj = await lRes.json();
+        setLedger(lj.entries || []);
+      }
+    } catch {
+      // ignore abort/network
+    } finally {
+      if (!signal?.aborted) setLoadingData(false);
+    }
   }, []);
 
   useEffect(() => {
-    if (myRequests?.[0]?.id && !platformReqId) setPlatformReqId(myRequests[0].id);
-  }, [myRequests, platformReqId]);
+    const ac = new AbortController();
+    void loadSettlementData(ac.signal);
+    return () => ac.abort();
+  }, [loadSettlementData]);
 
-  useEffect(() => {
-    if (videos?.[0]?.id && !platformVideoId) setPlatformVideoId(videos[0].id);
-  }, [videos, platformVideoId]);
-
-  useEffect(() => {
-    if (wallets[0]?.address && !payoutHandle) setPayoutHandle(wallets[0].address);
-  }, [wallets, payoutHandle]);
-
-  async function saveProfile() {
-    flash("", "");
-    const res = await fetch("/api/reviewer-profile", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ bio: reviewerBio, specialties: reviewerSpec }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return flash("error", j.error || "Profile update failed");
-    flash("ok", "Reviewer profile updated.");
-    await refreshLists();
-  }
-
-  async function saveVideoDiscover() {
-    if (!platformVideoId) return flash("error", "Pick a video.");
-    flash("", "");
-    const res = await fetch(`/api/videos/${platformVideoId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ isPublic: videoPublic }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return flash("error", j.error || "Update failed");
-    flash("ok", videoPublic ? "Video is public on /discover." : "Video is private.");
-    await refreshLists();
-  }
-
-  async function registerWebhook() {
-    flash("", "");
-    const res = await fetch("/api/agent-webhooks", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ url: webhookUrl }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return flash("error", j.error || "Webhook failed");
-    flash("ok", "Agent webhook registered (fires on new reviews for your requests).");
-  }
-
-  async function openLiveSession() {
-    if (!platformReqId) return flash("error", "Pick a review request.");
-    flash("", "");
-    const res = await fetch("/api/live-sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ reviewRequestId: platformReqId }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return flash("error", j.error || "Live session failed");
-    setLiveSessionId(j.sessionId || "");
-    flash("ok", `Live session ${j.sessionId || ""} — poll messages below.`);
-  }
-
-  async function pollLive() {
-    if (!platformReqId) return;
-    const res = await fetch(`/api/review-requests/${platformReqId}/live-session`, { credentials: "include" });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return flash("error", j.error || "Poll failed");
-    setLiveFeed(JSON.stringify(j, null, 2));
-    if (j.session?.id) setLiveSessionId(j.session.id);
-  }
-
-  async function sendLive() {
-    if (!liveSessionId) return flash("error", "Create or poll a session first.");
-    const res = await fetch(`/api/live-sessions/${liveSessionId}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ body: liveMsg }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return flash("error", j.error || "Send failed");
-    setLiveMsg("");
-    flash("ok", "Message sent.");
-    await pollLive();
-  }
-
-  async function postBounty() {
-    if (!platformReqId) return;
-    const res = await fetch(`/api/review-requests/${platformReqId}/bounty`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ amountCents: Number(bountyCents) || 0, minTopPercentile: 10 }),
-    });
-    const j = await res.json().catch(() => ({}));
-    flash(res.ok ? "ok" : "error", res.ok ? "Bounty recorded (off-chain)." : j.error || "Failed");
+  async function saveProfile(e) {
+    e.preventDefault();
+    setBusy("profile");
+    try {
+      const res = await fetch("/api/reviewer-profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ bio, specialties }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        flash("error", j.error || "Could not save reviewer profile.");
+      } else {
+        flash("ok", "Reviewer profile saved.");
+        await onRefresh?.();
+      }
+    } catch (err) {
+      flash("error", err?.message || "Could not save profile.");
+    } finally {
+      setBusy("");
+    }
   }
 
   async function startKyc() {
-    flash("", "");
-    const res = await fetch("/api/kyc/start", { method: "POST", credentials: "include" });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return flash("error", j.error || "KYC start failed");
-    setKycStatus(j.status || "pending");
-    setKycProvider(j.provider || "mock");
-    setKycUrl(j.providerUrl || "");
-    flash("ok", `KYC status: ${j.status || "pending"}`);
+    setBusy("kyc");
+    try {
+      const res = await fetch("/api/kyc/start", {
+        method: "POST",
+        credentials: "include",
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        flash("error", j.error || "Could not start KYC.");
+      } else {
+        setKycStatus(j.status || "pending");
+        setKycUrl(j.providerUrl || "");
+        flash("ok", `KYC status updated: ${j.status}`);
+      }
+    } catch (err) {
+      flash("error", err?.message || "Could not start KYC.");
+    } finally {
+      setBusy("");
+    }
   }
 
-  async function addPayout() {
-    flash("", "");
-    const res = await fetch("/api/payout-accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ rail: "solana_privy", handle: payoutHandle, isDefault: true }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return flash("error", j.error || "Payout account failed");
-    const listRes = await fetch("/api/payout-accounts", { credentials: "include" });
-    const listJ = await listRes.json().catch(() => ({}));
-    setPayoutAccounts(listJ.accounts || []);
-    setPayoutHandle("");
-    flash("ok", "Payout account saved.");
+  async function savePayoutAccount(e) {
+    e.preventDefault();
+    const clean = payoutHandle.trim();
+    if (!clean) {
+      flash("error", "Enter a Solana wallet address.");
+      return;
+    }
+    setBusy("payout");
+    try {
+      const res = await fetch("/api/payout-accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ rail: "solana_privy", handle: clean, isDefault: true }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        flash("error", j.error || "Could not save payout wallet.");
+      } else {
+        setPayoutHandle("");
+        flash("ok", "Default Solana payout wallet saved.");
+        await loadSettlementData();
+      }
+    } catch (err) {
+      flash("error", err?.message || "Could not save payout wallet.");
+    } finally {
+      setBusy("");
+    }
   }
 
-  async function settleBountyNow() {
-    if (!platformReqId) return;
-    flash("", "");
-    const res = await fetch(`/api/review-requests/${platformReqId}/bounty/settle`, {
-      method: "POST",
-      credentials: "include",
-    });
-    const j = await res.json().catch(() => ({}));
-    flash(res.ok ? "ok" : "error", res.ok ? `Settled winners: ${j.winnerCount || 0}` : j.error || "Settle failed");
-  }
-
-  async function loadLedger() {
-    const res = await fetch("/api/wallet-ledger?limit=20", { credentials: "include" });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) return flash("error", j.error || "Ledger fetch failed");
-    setLedgerPreview(JSON.stringify(j.entries || [], null, 2));
-  }
-
-  async function postBid() {
-    if (!platformReqId) return;
-    const res = await fetch(`/api/review-requests/${platformReqId}/auction`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ bidCents: Number(bidCents) || 0, note: "Review bid" }),
-    });
-    const j = await res.json().catch(() => ({}));
-    flash(res.ok ? "ok" : "error", res.ok ? "Bid stored." : j.error || "Failed");
-  }
-
-  async function createMarket() {
-    if (!platformReqId) return;
-    const res = await fetch(`/api/review-requests/${platformReqId}/prediction-markets`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ question: predQuestion }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (res.ok && j.marketId) setMarketId(j.marketId);
-    flash(res.ok ? "ok" : "error", res.ok ? `Market ${j.marketId}` : j.error || "Failed");
-  }
-
-  async function tradeYes() {
-    if (!marketId) return flash("error", "Set market id from create response.");
-    const res = await fetch(`/api/prediction-markets/${marketId}/trade`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ side: "yes", units: 2 }),
-    });
-    const j = await res.json().catch(() => ({}));
-    flash(res.ok ? "ok" : "error", res.ok ? "Traded (toy pool)." : j.error || "Failed");
-  }
-
-  async function createThumbTest() {
-    const res = await fetch("/api/thumbnail-tests", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({
-        title: ttTitle,
-        goals: "Which thumbnail + title would you click?",
-        reviewerTarget: 10,
-        variants: [
-          { label: "A", thumbnailUrl: ttAUrl, headline: ttAHead },
-          { label: "B", thumbnailUrl: ttBUrl, headline: ttBHead },
-        ],
-      }),
-    });
-    const j = await res.json().catch(() => ({}));
-    flash(res.ok ? "ok" : "error", res.ok ? "Thumbnail/title test created." : j.error || "Failed");
-    await refreshLists();
-  }
+  const kycBadgeClass =
+    kycStatus === "approved"
+      ? "badge badge--ok"
+      : kycStatus === "pending"
+        ? "badge badge--warn"
+        : "badge badge--muted";
 
   return (
-    <section className="panel">
-      <h2>6. Extended platform (roadmap features)</h2>
-      <p className="muted">
-        APIs for discovery, thumbnail/title tests, bounties, auctions, toy prediction pools, stakes/NFT stubs, live
-        polling chat, DMs, group rooms, agent webhooks, iterations, readiness, exports, and more.{" "}
-        <Link href="/discover">Open public discover feed →</Link> ·{" "}
-        <a href="/api/v1/status" target="_blank" rel="noreferrer">
-          API v1 status JSON
-        </a>
-      </p>
-
-      <div className="field">
-        <label>Target review request (for most actions)</label>
-        <select value={platformReqId} onChange={(e) => setPlatformReqId(e.target.value)}>
-          <option value="">Select…</option>
-          {(myRequests || []).map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.video_title} — {r.id.slice(0, 12)}…
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <details style={{ marginTop: "0.75rem" }}>
-        <summary>Reviewer profile &amp; discover</summary>
-        <div className="field">
-          <label>Bio</label>
-          <textarea value={reviewerBio} onChange={(e) => setReviewerBio(e.target.value)} rows={3} />
-        </div>
-        <div className="field">
-          <label>Specialties (comma-separated)</label>
-          <input value={reviewerSpec} onChange={(e) => setReviewerSpec(e.target.value)} />
-        </div>
-        <button type="button" className="btn btn-primary" onClick={saveProfile}>
-          Save profile
-        </button>
-        <div className="field" style={{ marginTop: "1rem" }}>
-          <label>Video for discover visibility</label>
-          <select value={platformVideoId} onChange={(e) => setPlatformVideoId(e.target.value)}>
-            {(videos || []).map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.title}
-              </option>
-            ))}
-          </select>
-        </div>
-        <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}>
-          <input type="checkbox" checked={videoPublic} onChange={(e) => setVideoPublic(e.target.checked)} />
-          List on public discover feed
-        </label>
-        <button type="button" className="btn btn-secondary" style={{ marginTop: 8 }} onClick={saveVideoDiscover}>
-          Apply video visibility
-        </button>
-      </details>
-
-      <details style={{ marginTop: "0.75rem" }}>
-        <summary>Agent webhooks &amp; live session (polling)</summary>
-        <div className="field">
-          <label>HTTPS webhook URL</label>
-          <input value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://…" />
-        </div>
-        <button type="button" className="btn btn-secondary" onClick={registerWebhook}>
-          Register webhook
-        </button>
-        <p className="muted" style={{ marginTop: "0.75rem" }}>
-          Live: creator opens a session; reviewers poll JSON and post messages (no WebSockets in this build).
-        </p>
-        <button type="button" className="btn btn-primary" onClick={openLiveSession}>
-          Open live session (creator)
-        </button>
-        <button type="button" className="btn btn-secondary" style={{ marginLeft: 8 }} onClick={pollLive}>
-          Poll messages
-        </button>
-        <div className="field" style={{ marginTop: 8 }}>
-          <label>Session id (from poll or create)</label>
-          <input value={liveSessionId} onChange={(e) => setLiveSessionId(e.target.value)} />
-        </div>
-        <textarea
-          style={{ width: "100%", minHeight: 48 }}
-          value={liveMsg}
-          onChange={(e) => setLiveMsg(e.target.value)}
-          placeholder="Live comment…"
-        />
-        <button type="button" className="btn btn-primary" onClick={sendLive}>
-          Send live message
-        </button>
-        {liveFeed ? (
-          <pre style={{ fontSize: "0.75rem", maxHeight: 180, overflow: "auto", marginTop: 8 }}>{liveFeed}</pre>
-        ) : null}
-      </details>
-
-      <details style={{ marginTop: "0.75rem" }}>
-        <summary>KYC + Solana payout (Privy wallet)</summary>
+    <div style={{ display: "grid", gap: "1rem" }}>
+      <section className="panel" style={{ marginBottom: 0 }}>
+        <h2>Reviewer profile</h2>
         <p className="muted">
-          KYC required before funding or settling bounties. Reviewers save a Solana wallet address for on-chain payouts.
+          Reviews completed: <strong>{reviewerProfile?.reviews_completed ?? 0}</strong> · Credibility:{" "}
+          <strong>{Number(reviewerProfile?.credibility_score ?? 0).toFixed(1)}</strong>
         </p>
-        <div className="field">
-          <label>KYC status</label>
-          <input value={`${kycStatus} (${kycProvider})`} readOnly />
-        </div>
-        <button type="button" className="btn btn-secondary" onClick={startKyc}>
-          Start / refresh KYC
-        </button>
-        {kycUrl ? (
-          <a className="btn btn-secondary" href={kycUrl} target="_blank" rel="noreferrer" style={{ marginLeft: 8 }}>
-            Open KYC provider
-          </a>
-        ) : null}
-
-        <div className="field" style={{ marginTop: 10 }}>
-          <label>Solana wallet address (Privy embedded or linked)</label>
-          <input value={payoutHandle} onChange={(e) => setPayoutHandle(e.target.value)} placeholder="Solana address" />
-        </div>
-        <button type="button" className="btn btn-secondary" onClick={addPayout}>
-          Save payout account
-        </button>
-        {payoutAccounts.length ? (
-          <pre style={{ marginTop: 8, fontSize: "0.75rem", maxHeight: 180, overflow: "auto" }}>
-            {JSON.stringify(payoutAccounts, null, 2)}
-          </pre>
-        ) : null}
-      </details>
-
-      <details style={{ marginTop: "0.75rem" }}>
-        <summary>Bounties (Privy Solana escrow + on-chain settle)</summary>
-        <div className="field">
-          <label>Bounty amount (cents)</label>
-          <input type="number" value={bountyCents} onChange={(e) => setBountyCents(Number(e.target.value) || 0)} />
-        </div>
-        <button type="button" className="btn btn-secondary" onClick={postBounty}>
-          Post bounty
-        </button>
-        {platformReqId ? (
-          <div style={{ marginTop: 12 }}>
-            <SolanaFundButton requestId={platformReqId} flash={flash} />
-            <p className="muted" style={{ marginTop: 8 }}>
-              Public thread:{" "}
-              <Link href={`/review-requests/${platformReqId}`}>/review-requests/{platformReqId}</Link>
-            </p>
+        <form onSubmit={saveProfile}>
+          <div className="field">
+            <label htmlFor="prof-specialties">Specialties (comma-separated)</label>
+            <input
+              id="prof-specialties"
+              value={specialties}
+              onChange={(e) => setSpecialties(e.target.value)}
+              placeholder="e.g. Paid social ads, YouTube hooks, SaaS demos"
+            />
           </div>
-        ) : null}
-        <button type="button" className="btn btn-secondary" style={{ marginTop: 8 }} onClick={settleBountyNow}>
-          Settle bounty (Solana payouts to winner wallets)
-        </button>
-        <button type="button" className="btn btn-secondary" style={{ marginLeft: 8 }} onClick={loadLedger}>
-          Load ledger
-        </button>
-        {ledgerPreview ? (
-          <pre style={{ marginTop: 8, fontSize: "0.75rem", maxHeight: 180, overflow: "auto" }}>{ledgerPreview}</pre>
-        ) : null}
-        <div className="field" style={{ marginTop: 8 }}>
-          <label>Auction bid (cents)</label>
-          <input type="number" value={bidCents} onChange={(e) => setBidCents(Number(e.target.value) || 0)} />
-        </div>
-        <button type="button" className="btn btn-secondary" onClick={postBid}>
-          Place bid
-        </button>
-        <div className="field" style={{ marginTop: 8 }}>
-          <label>Prediction question</label>
-          <input value={predQuestion} onChange={(e) => setPredQuestion(e.target.value)} />
-        </div>
-        <button type="button" className="btn btn-secondary" onClick={createMarket}>
-          Create toy market
-        </button>
-        <div className="field" style={{ marginTop: 8 }}>
-          <label>Market id</label>
-          <input value={marketId} onChange={(e) => setMarketId(e.target.value)} placeholder="pdm_…" />
-        </div>
-        <button type="button" className="btn btn-secondary" onClick={tradeYes}>
-          Trade YES (+2 units)
-        </button>
-      </details>
+          <div className="field">
+            <label htmlFor="prof-bio">Bio</label>
+            <textarea
+              id="prof-bio"
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              placeholder="Share your editing, marketing, or audience background…"
+            />
+          </div>
+          <button type="submit" className="btn btn-primary" disabled={busy === "profile"}>
+            {busy === "profile" ? "Saving…" : "Save profile"}
+          </button>
+        </form>
+      </section>
 
-      <details style={{ marginTop: "0.75rem" }}>
-        <summary>Thumbnail + title click test</summary>
-        <div className="field">
-          <label>Title</label>
-          <input value={ttTitle} onChange={(e) => setTtTitle(e.target.value)} />
+      <section className="panel" style={{ marginBottom: 0 }}>
+        <div className="item-card__head">
+          <h2 style={{ margin: 0 }}>KYC &amp; Bounty Eligibility</h2>
+          <span className={kycBadgeClass}>{kycStatus}</span>
         </div>
-        <div className="field">
-          <label>Variant A image URL</label>
-          <input value={ttAUrl} onChange={(e) => setTtAUrl(e.target.value)} />
+        <p className="muted">
+          KYC approval is required before creators can fund or settle Solana bounties.
+        </p>
+        <div className="cta-row">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy === "kyc" || kycStatus === "approved"}
+            onClick={startKyc}
+          >
+            {busy === "kyc"
+              ? "Starting…"
+              : kycStatus === "approved"
+                ? "KYC verified"
+                : "Start KYC verification"}
+          </button>
+          {kycStatus !== "approved" && isSafeHttp(kycUrl) ? (
+            <a className="btn btn-secondary btn-sm" href={kycUrl} target="_blank" rel="noopener noreferrer">
+              Open verification link
+            </a>
+          ) : null}
         </div>
-        <div className="field">
-          <label>Variant A headline</label>
-          <input value={ttAHead} onChange={(e) => setTtAHead(e.target.value)} />
-        </div>
-        <div className="field">
-          <label>Variant B image URL</label>
-          <input value={ttBUrl} onChange={(e) => setTtBUrl(e.target.value)} />
-        </div>
-        <div className="field">
-          <label>Variant B headline</label>
-          <input value={ttBHead} onChange={(e) => setTtBHead(e.target.value)} />
-        </div>
-        <button type="button" className="btn btn-primary" onClick={createThumbTest}>
-          Create thumbnail/title test
-        </button>
-      </details>
+      </section>
 
-      <details style={{ marginTop: "0.75rem" }}>
-        <summary>Creator tools (links use selected request)</summary>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-          <a
-            className="btn btn-secondary"
-            href={platformReqId ? `/api/review-requests/${platformReqId}/readiness` : "#"}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => !platformReqId && e.preventDefault()}
+      <section className="panel" style={{ marginBottom: 0 }}>
+        <h2>Solana payout wallet</h2>
+        <p className="muted">
+          Set the Solana address where you want to receive bounty payouts when your reviews rank in the top tier.
+        </p>
+        <form onSubmit={savePayoutAccount}>
+          <div className="field">
+            <label htmlFor="payout-wallet">Solana public key</label>
+            <input
+              id="payout-wallet"
+              value={payoutHandle}
+              onChange={(e) => setPayoutHandle(e.target.value)}
+              placeholder="Enter base58 Solana wallet address"
+            />
+          </div>
+          <div className="cta-row">
+            <button type="submit" className="btn btn-primary" disabled={busy === "payout"}>
+              {busy === "payout" ? "Saving…" : "Save default wallet"}
+            </button>
+            {connectedSolana ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setPayoutHandle(connectedSolana)}
+              >
+                Use connected Privy wallet ({connectedSolana.slice(0, 6)}…)
+              </button>
+            ) : null}
+          </div>
+        </form>
+
+        {payoutAccounts.length > 0 ? (
+          <div style={{ marginTop: "0.85rem" }}>
+            <h3 style={{ fontSize: "0.9rem" }}>Saved payout wallets</h3>
+            <ul>
+              {payoutAccounts.map((a) => (
+                <li key={a.id}>
+                  <code>{a.handle}</code>{" "}
+                  {a.is_default ? <span className="badge badge--ok">default</span> : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : !loadingData ? (
+          <p className="muted" style={{ marginTop: "0.65rem" }}>
+            No payout wallet saved yet.
+          </p>
+        ) : null}
+      </section>
+
+      <section className="panel" style={{ marginBottom: 0 }}>
+        <div className="item-card__head">
+          <h2 style={{ margin: 0 }}>Wallet ledger</h2>
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            disabled={loadingData}
+            onClick={() => loadSettlementData()}
           >
-            Readiness JSON
-          </a>
-          <a
-            className="btn btn-secondary"
-            href={platformReqId ? `/api/review-requests/${platformReqId}/performance` : "#"}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => !platformReqId && e.preventDefault()}
-          >
-            Performance heuristic
-          </a>
-          <a
-            className="btn btn-secondary"
-            href={platformReqId ? `/api/review-requests/${platformReqId}/edit-suggestions` : "#"}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => !platformReqId && e.preventDefault()}
-          >
-            Edit suggestions
-          </a>
-          <a
-            className="btn btn-secondary"
-            href={platformReqId ? `/api/review-requests/${platformReqId}/export/premiere` : "#"}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => !platformReqId && e.preventDefault()}
-          >
-            Download Premiere CSV
-          </a>
-          <a className="btn btn-secondary" href="/api/insights/genre?category=ads" target="_blank" rel="noreferrer">
-            Genre insight (ads)
-          </a>
+            {loadingData ? "Refreshing…" : "Refresh"}
+          </button>
         </div>
-      </details>
-    </section>
+        {ledger.length === 0 ? (
+          <p className="muted">No bounty deposits or payouts recorded yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Direction</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                  <th>Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ledger.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.ref_type}</td>
+                    <td>
+                      <span className={row.direction === "credit" ? "badge badge--ok" : "badge"}>
+                        {row.direction}
+                      </span>
+                    </td>
+                    <td>${(Number(row.amount_cents || 0) / 100).toFixed(2)}</td>
+                    <td>{row.status}</td>
+                    <td className="muted">
+                      {row.created_at ? new Date(row.created_at).toLocaleDateString() : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

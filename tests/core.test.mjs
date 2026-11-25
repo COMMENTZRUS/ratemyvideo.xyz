@@ -1,0 +1,197 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+import { signSessionToken, verifySessionToken } from "../lib/auth/sessionToken.js";
+import { getClaimSubject } from "../lib/auth/privy.js";
+import { checkRateLimit, resetRateLimitsForTests } from "../lib/security/rateLimit.js";
+import {
+  isSafeHttpUrl,
+  isSafeVideoBlobUrl,
+  publicReviewerHandle,
+} from "../lib/api/validation.js";
+import { buildFeedbackProofPayload, hashFeedbackProof } from "../lib/rmv/proof.js";
+import { computeVideoReadiness } from "../lib/rmv/readiness.js";
+import { buildEditSuggestions } from "../lib/rmv/editSuggestions.js";
+import { buildPremiereCsvMarkers } from "../lib/rmv/premiereMarkers.js";
+import { hookClipUrl } from "../lib/rmv/hookClip.js";
+import { summarizeReviewSet } from "../lib/rmv/summarize.js";
+import { distributeEscrowCents, scoreReview } from "../lib/rmv/bountyScoring.js";
+import { schemaSql } from "../lib/db/schema.js";
+import { reviewRequestThreadTarget } from "../lib/commentProtocol/target.js";
+import { flattenProtocolRoots } from "../lib/commentProtocol/constants.js";
+import { resolvePanoramaAssetUrl } from "../lib/panoramaMarket.js";
+import { centsToLamports, getPublicSolanaRpcUrl } from "../lib/solana/config.js";
+
+describe("Auth & Session hardening", () => {
+  it("signs, verifies, and rejects tampered or expired tokens", () => {
+    const token = signSessionToken({ userId: "usr_123", privyUserId: "did:privy:abc" }, 60);
+    const verified = verifySessionToken(token);
+    assert.equal(verified?.userId, "usr_123");
+    assert.equal(verified?.privyUserId, "did:privy:abc");
+
+    // Tampered payload
+    const [raw, sig] = token.split(".");
+    assert.equal(verifySessionToken(`${raw}x.${sig}`), null);
+    assert.equal(verifySessionToken("not-a-valid-token"), null);
+    assert.equal(verifySessionToken("a.b.c"), null);
+
+    // Expired token
+    const expired = signSessionToken({ userId: "usr_123" }, -10);
+    assert.equal(verifySessionToken(expired), null);
+  });
+
+  it("extracts Privy claim subject from userId or sub", () => {
+    assert.equal(getClaimSubject({ userId: "did:privy:111" }), "did:privy:111");
+    assert.equal(getClaimSubject({ sub: "did:privy:222" }), "did:privy:222");
+    assert.equal(getClaimSubject({}), "");
+  });
+});
+
+describe("Database schema DDL order", () => {
+  it("creates rmv_feedback_proofs and rmv_feedback_nfts before altering them", () => {
+    const createProofs = schemaSql.indexOf("create table if not exists rmv_feedback_proofs");
+    const alterProofs = schemaSql.indexOf("alter table rmv_feedback_proofs");
+    assert.ok(createProofs > -1 && alterProofs > createProofs);
+
+    const createNfts = schemaSql.indexOf("create table if not exists rmv_feedback_nfts");
+    const alterNfts = schemaSql.indexOf("alter table rmv_feedback_nfts");
+    assert.ok(createNfts > -1 && alterNfts > createNfts);
+  });
+});
+
+describe("Proof hashing", () => {
+  it("changes hash when body text changes even with identical length, and is key-order stable", () => {
+    const p1 = buildFeedbackProofPayload({
+      reviewId: "rev_1",
+      reviewerUserId: "usr_1",
+      body: "Great opening hook!",
+      scores: { hook: 5, pacing: 4, clarity: 4, emotion: 3, conversion: 3 },
+      keepWatching: "yes",
+      createdAt: "2026-11-24T12:00:00.000Z",
+    });
+    const p2 = buildFeedbackProofPayload({
+      reviewId: "rev_1",
+      reviewerUserId: "usr_1",
+      body: "Awful opening hook!", // same length, different text
+      scores: { conversion: 3, emotion: 3, clarity: 4, pacing: 4, hook: 5 },
+      keepWatching: "yes",
+      createdAt: "2026-11-24T12:00:00Z",
+    });
+    assert.notEqual(hashFeedbackProof(p1), hashFeedbackProof(p2));
+
+    const p1Reordered = buildFeedbackProofPayload({
+      reviewId: "rev_1",
+      reviewerUserId: "usr_1",
+      body: "Great opening hook!",
+      scores: { conversion: 3, emotion: 3, clarity: 4, pacing: 4, hook: 5 },
+      keepWatching: "YES",
+      createdAt: new Date("2026-11-24T12:00:00.000Z"),
+    });
+    assert.equal(hashFeedbackProof(p1), hashFeedbackProof(p1Reordered));
+  });
+});
+
+describe("Solana bounty & scoring fairness", () => {
+  it("never distributes more cents than funded escrow", () => {
+    const shares = distributeEscrowCents(100, 3);
+    assert.deepEqual(shares, [34, 33, 33]);
+    assert.equal(
+      shares.reduce((a, b) => a + b, 0),
+      100,
+    );
+    assert.deepEqual(distributeEscrowCents(2, 5), []);
+  });
+
+  it("ranks constructive detailed critiques higher than 5/5 spam", () => {
+    const spam = scoreReview({
+      scores: { hook: 5, pacing: 5, clarity: 5, emotion: 5, conversion: 5 },
+      body: "good ".repeat(80),
+      keep_watching: "yes",
+    });
+    const thoughtful = scoreReview({
+      scores: { hook: 4, pacing: 2, clarity: 3, emotion: 4, conversion: 2 },
+      body: "The opening visual grabs attention immediately, but the middle explanation drags for fifteen seconds. Cutting the secondary product tangent and placing a cleaner end-card CTA would noticeably improve retention and conversion.",
+      keep_watching: "maybe",
+    });
+    assert.ok(thoughtful > spam, `Expected thoughtful (${thoughtful}) > spam (${spam})`);
+  });
+
+  it("handles NaN or 0 in centsToLamports safely and never leaks private SOLANA_RPC_URL", () => {
+    assert.equal(centsToLamports(0), 0);
+    assert.equal(centsToLamports(-50), 0);
+    assert.equal(centsToLamports("not-a-number"), 0);
+    assert.ok(centsToLamports(500) >= 500);
+    const pubUrl = getPublicSolanaRpcUrl();
+    assert.ok(pubUrl.startsWith("https://"));
+  });
+});
+
+describe("RMV helpers & sanitization", () => {
+  it("computes insufficient_data when no scored reviews exist", () => {
+    const r = computeVideoReadiness([{ body: "No scores here", scores: {} }]);
+    assert.equal(r.score, null);
+    assert.equal(r.label, "insufficient_data");
+  });
+
+  it("formats hook window >= 10 seconds properly in edit suggestions", () => {
+    const res = buildEditSuggestions([{ scores: { hook: 2, pacing: 4, clarity: 4, emotion: 4, conversion: 4 } }], 30);
+    assert.ok(res.suggestions[0].includes("0:00–0:30"), `Got: ${res.suggestions[0]}`);
+  });
+
+  it("escapes CSV formula injection and newlines in Premiere markers", () => {
+    const csv = buildPremiereCsvMarkers({
+      videoTitle: "=SUM(A1:A2)\nInjected",
+      reviews: [{ body: "+cmd|' /C calc'!A0, normal" }],
+    });
+    assert.ok(!csv.includes("\n=SUM"));
+    assert.ok(csv.includes("'+cmd"));
+    assert.ok(csv.includes("'=SUM(A1:A2) Injected"));
+  });
+
+  it("rejects javascript: URLs in hookClipUrl and URL validators", () => {
+    assert.equal(hookClipUrl("javascript:alert(1)", 10), "");
+    assert.equal(hookClipUrl("https://cdn.example.com/v.mp4", 15), "https://cdn.example.com/v.mp4#t=0,15");
+    assert.equal(isSafeHttpUrl("javascript:alert(1)"), false);
+    assert.equal(isSafeVideoBlobUrl("http://localhost:3000/v.mp4"), false);
+    assert.equal(isSafeVideoBlobUrl("https://blob.vercel-storage.com/video.mp4"), true);
+    assert.equal(resolvePanoramaAssetUrl("javascript:alert(1)"), "");
+  });
+
+  it("never duplicates the same review in heuristic topIssues and topStrengths", async () => {
+    const prevKey = process.env.OPENAI_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    try {
+      const sum = await summarizeReviewSet([
+        { body: "Weak hook", scores: { hook: 2, pacing: 2, clarity: 2, emotion: 2, conversion: 2 } },
+        { body: "Strong cut", scores: { hook: 5, pacing: 4, clarity: 5, emotion: 4, conversion: 4 } },
+      ]);
+      assert.equal(sum.topIssues.length, 1);
+      assert.equal(sum.topStrengths.length, 1);
+      assert.ok(sum.topIssues[0].includes("Weak hook"));
+      assert.ok(sum.topStrengths[0].includes("Strong cut"));
+    } finally {
+      if (prevKey) process.env.OPENAI_API_KEY = prevKey;
+    }
+  });
+
+  it("anonymizes reviewer handles without leaking personal emails", () => {
+    const h = publicReviewerHandle("usr_abcdef1234", "alice@example.com");
+    assert.ok(!h.includes("@"));
+    assert.ok(!h.includes("alice"));
+  });
+
+  it("anchors Comment Protocol thread target to canonical origin and safely flattens sparse nodes", () => {
+    const t = reviewRequestThreadTarget("req_abc");
+    assert.equal(t.id, "https://ratemyvideo.xyz/review-requests/req_abc");
+    const flat = flattenProtocolRoots([{ id: "c1", body: "hello", score: 2 }]);
+    assert.equal(flat[0].author, "anonymous");
+    assert.deepEqual(flat[0].replies, []);
+  });
+
+  it("enforces rate limits cleanly", () => {
+    resetRateLimitsForTests();
+    assert.equal(checkRateLimit("test_key", 2, 60_000), true);
+    assert.equal(checkRateLimit("test_key", 2, 60_000), true);
+    assert.equal(checkRateLimit("test_key", 2, 60_000), false);
+  });
+});

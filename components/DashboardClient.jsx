@@ -1,18 +1,41 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePrivy, useSignMessage, useWallets } from "@privy-io/react-auth";
-import { hookClipUrl } from "@/lib/rmv/hookClip";
+import { useSolanaWallets } from "@privy-io/react-auth/solana";
+import { put } from "@vercel/blob/client";
+import bs58 from "bs58";
 import { PlatformPanel } from "@/components/PlatformPanel";
-import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import { ThumbnailTestsPanel } from "@/components/ThumbnailTestsPanel";
 import { ProtocolShowcase } from "@/components/ProtocolShowcase";
+import { ProtocolThread } from "@/components/ProtocolThread";
+import { SolanaFundButton } from "@/components/SolanaFundButton";
+import { SiteHeader } from "@/components/SiteHeader";
+import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import {
-  fetchReviewRequestComments,
+  fetchReviewRequestThread,
   postReviewRequestComment,
-  voteProtocolComment,
 } from "@/lib/commentProtocol/adapter";
 import { pickPanoramaPlaybackId, pickRmvVideoIdForPlayback } from "@/lib/panoramaMarket";
+
+const SCORE_DIMS = [
+  { key: "hook", label: "Hook (opening)" },
+  { key: "pacing", label: "Pacing" },
+  { key: "clarity", label: "Clarity" },
+  { key: "emotion", label: "Emotion" },
+  { key: "conversion", label: "Conversion / CTA" },
+];
+
+const DEFAULT_SCORES = { hook: 3, pacing: 3, clarity: 3, emotion: 3, conversion: 3 };
+
+const TABS = [
+  { id: "videos", label: "My Videos" },
+  { id: "requests", label: "Requests & A/B" },
+  { id: "queue", label: "Review Queue" },
+  { id: "thumbnails", label: "Thumbnail Tests" },
+  { id: "payouts", label: "Payouts & Profile" },
+];
 
 async function createServerSession(payload) {
   const res = await fetch("/api/auth/session", {
@@ -23,43 +46,23 @@ async function createServerSession(payload) {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || "Failed to create session");
+    throw new Error(err.error || "Session creation failed");
   }
 }
 
-const SCORE_KEYS = ["hook", "pacing", "clarity", "emotion", "conversion"];
-
-const SCORE_LABELS = {
-  hook: "Hook",
-  pacing: "Pacing",
-  clarity: "Clarity",
-  emotion: "Emotion",
-  conversion: "Conversion / CTA",
-};
-
-function defaultScores() {
-  return Object.fromEntries(SCORE_KEYS.map((k) => [k, 3]));
-}
-
-function pickVideoUrl(row) {
-  return row.video_blob_url || row.blob_url || row.blobUrl || "";
-}
-
-function pickPlayableUrl(row) {
-  const url = pickVideoUrl(row);
-  if (!url) return "";
-  const mode = row.review_mode || row.reviewMode || "full";
-  const sec = row.hook_seconds ?? row.hookSeconds ?? 10;
-  if (mode === "hook") return hookClipUrl(url, sec);
-  return url;
-}
-
 export function DashboardClient() {
-  if (!(process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim()) {
+  const hasPrivy = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
+  if (!hasPrivy) {
     return (
       <div className="dashboard">
-        <p>Set NEXT_PUBLIC_PRIVY_APP_ID to use the dashboard with Privy.</p>
-        <Link href="/">Home</Link>
+        <SiteHeader />
+        <h1>Dashboard</h1>
+        <section className="panel">
+          <p className="muted">
+            Sign-in is not configured in this environment yet. Once authentication is enabled, you can upload videos,
+            publish review requests, and review other creators&apos; cuts here.
+          </p>
+        </section>
       </div>
     );
   }
@@ -68,198 +71,258 @@ export function DashboardClient() {
 
 function DashboardInner() {
   const privy = usePrivy();
-  const { signMessage } = useSignMessage();
-  const { wallets } = useWallets();
+  const { signMessage: signEvmMessage } = useSignMessage();
+  const { wallets: evmWallets } = useWallets();
+  const { wallets: solanaWallets } = useSolanaWallets();
+
+  const [activeTab, setActiveTab] = useState("videos");
   const [sessionUser, setSessionUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [syncingSession, setSyncingSession] = useState(false);
   const [msg, setMsg] = useState({ type: "", text: "" });
+  const toastTimerRef = useRef(null);
+  const autoSyncTriedRef = useRef("");
+  const fileInputRef = useRef(null);
 
   const [videos, setVideos] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
   const [openRequests, setOpenRequests] = useState([]);
+  const [templates, setTemplates] = useState([]);
+  const [reviewerProfile, setReviewerProfile] = useState(null);
+  const [abCampaigns, setAbCampaigns] = useState([]);
 
+  // Upload form
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
   const [file, setFile] = useState(null);
-  const [uploadTitle, setUploadTitle] = useState("");
-  const [uploadDesc, setUploadDesc] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [previewVideoId, setPreviewVideoId] = useState("");
 
+  // Request creation form
   const [reqVideoId, setReqVideoId] = useState("");
   const [goals, setGoals] = useState("");
   const [reviewerTarget, setReviewerTarget] = useState(10);
-  const [submittingReq, setSubmittingReq] = useState(false);
-  const [templates, setTemplates] = useState([]);
   const [templateSlug, setTemplateSlug] = useState("general");
   const [reviewMode, setReviewMode] = useState("full");
   const [hookSeconds, setHookSeconds] = useState(10);
-  const [audienceJsonText, setAudienceJsonText] = useState("{}");
+  const [creatingReq, setCreatingReq] = useState(false);
 
-  const [abCampaigns, setAbCampaigns] = useState([]);
-  const [abTitle, setAbTitle] = useState("Hook A/B");
+  // A/B campaign form (dedicated state, never borrows Request form state)
+  const [abTitle, setAbTitle] = useState("");
   const [abVideoA, setAbVideoA] = useState("");
   const [abVideoB, setAbVideoB] = useState("");
-  const [abLabelA, setAbLabelA] = useState("A");
-  const [abLabelB, setAbLabelB] = useState("B");
   const [abGoals, setAbGoals] = useState("");
-  const [submittingAb, setSubmittingAb] = useState(false);
+  const [abTarget, setAbTarget] = useState(10);
+  const [abMode, setAbMode] = useState("full");
+  const [abHookSec, setAbHookSec] = useState(10);
+  const [creatingAb, setCreatingAb] = useState(false);
+  const [abInsight, setAbInsight] = useState(null);
+  const [loadingAbId, setLoadingAbId] = useState("");
 
-  const [reviewerProfile, setReviewerProfile] = useState(null);
-  const [reviewBodies, setReviewBodies] = useState({});
-  const [scoresByReq, setScoresByReq] = useState({});
-  const [keepByReq, setKeepByReq] = useState({});
-  const [summaryJson, setSummaryJson] = useState("");
-  const [benchmarkJson, setBenchmarkJson] = useState("");
-  const [loadingInsight, setLoadingInsight] = useState("");
-  const [submittingReviewId, setSubmittingReviewId] = useState("");
+  // Expanded request details, summary, readiness, bounties
   const [expandedRequestId, setExpandedRequestId] = useState("");
   const [expandedReviews, setExpandedReviews] = useState([]);
-  const [protocolComments, setProtocolComments] = useState([]);
+  const [summaryData, setSummaryData] = useState(null);
+  const [readinessData, setReadinessData] = useState(null);
+  const [loadingInsight, setLoadingInsight] = useState("");
+  const [bountyDrafts, setBountyDrafts] = useState({});
+  const [bountyRefreshKey, setBountyRefreshKey] = useState(0);
+  const [busyAction, setBusyAction] = useState("");
+
+  // Review queue state
   const [watchingRequestId, setWatchingRequestId] = useState("");
+  const [reviewDrafts, setReviewDrafts] = useState({});
+  const [scoreDrafts, setScoreDrafts] = useState({});
+  const [keepDrafts, setKeepDrafts] = useState({});
+  const [submittingReviewId, setSubmittingReviewId] = useState("");
 
-  const solanaWallet =
-    wallets.find((w) => w.chainType === "solana") ?? wallets[0] ?? null;
-
-  async function registerPanoramaAfterUpload(videoId, title, blobUrl, fileMeta = {}) {
-    try {
-      const res = await fetch("/api/panorama/register-video", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          videoId,
-          title,
-          blobUrl,
-          filename: fileMeta.filename,
-          mimeType: fileMeta.mimeType,
-        }),
-      });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) return null;
-      return j.panoramaVideoId || null;
-    } catch {
-      return null;
-    }
-  }
+  // Report modal state (replaces window.prompt)
+  const [reportTarget, setReportTarget] = useState(null);
+  const [reportReason, setReportReason] = useState("");
+  const [submittingReport, setSubmittingReport] = useState(false);
 
   const flash = useCallback((type, text) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
     setMsg({ type, text });
     if (text) {
-      setTimeout(() => setMsg({ type: "", text: "" }), 6000);
+      toastTimerRef.current = setTimeout(() => {
+        setMsg({ type: "", text: "" });
+        toastTimerRef.current = null;
+      }, 6500);
     }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   const loadSession = useCallback(async () => {
-    const res = await fetch("/api/session", { credentials: "include" });
-    if (!res.ok) {
+    try {
+      const res = await fetch("/api/session", { credentials: "include" });
+      if (!res.ok) {
+        setSessionUser(null);
+        return null;
+      }
+      const data = await res.json();
+      setSessionUser(data.user || null);
+      return data.user || null;
+    } catch {
       setSessionUser(null);
       return null;
     }
-    const data = await res.json();
-    setSessionUser(data.user);
-    return data.user;
   }, []);
 
+  // IMPORTANT: Never call loadSession() inside refreshLists() — breaks the infinite loop!
   const refreshLists = useCallback(async () => {
-    const u = await loadSession();
-    if (!u) {
-      setVideos([]);
-      setMyRequests([]);
-      setOpenRequests([]);
-      setTemplates([]);
-      setReviewerProfile(null);
-      setAbCampaigns([]);
-      return;
+    try {
+      const [vRes, mineRes, openRes, tplRes, profRes, abRes] = await Promise.all([
+        fetch("/api/videos", { credentials: "include" }),
+        fetch("/api/review-requests?scope=mine", { credentials: "include" }),
+        fetch("/api/review-requests?scope=open", { credentials: "include" }),
+        fetch("/api/review-templates", { credentials: "include" }),
+        fetch("/api/reviewer-profile", { credentials: "include" }),
+        fetch("/api/ab-campaigns", { credentials: "include" }),
+      ]);
+      if (vRes.ok) setVideos((await vRes.json()).videos || []);
+      if (mineRes.ok) setMyRequests((await mineRes.json()).requests || []);
+      if (openRes.ok) setOpenRequests((await openRes.json()).requests || []);
+      if (tplRes.ok) setTemplates((await tplRes.json()).templates || []);
+      if (profRes.ok) setReviewerProfile((await profRes.json()).profile || null);
+      if (abRes.ok) setAbCampaigns((await abRes.json()).campaigns || []);
+    } catch {
+      // ignore transient network errors
     }
-    const [vRes, mineRes, openRes, tplRes, profRes, abRes] = await Promise.all([
-      fetch("/api/videos", { credentials: "include" }),
-      fetch("/api/review-requests?scope=mine", { credentials: "include" }),
-      fetch("/api/review-requests?scope=open", { credentials: "include" }),
-      fetch("/api/review-templates", { credentials: "include" }),
-      fetch("/api/reviewer-profile", { credentials: "include" }),
-      fetch("/api/ab-campaigns", { credentials: "include" }),
-    ]);
-    if (vRes.ok) {
-      const j = await vRes.json();
-      setVideos(j.videos || []);
-    }
-    if (mineRes.ok) {
-      const j = await mineRes.json();
-      setMyRequests(j.requests || []);
-    }
-    if (openRes.ok) {
-      const j = await openRes.json();
-      setOpenRequests(j.requests || []);
-    }
-    if (tplRes.ok) {
-      const j = await tplRes.json();
-      setTemplates(j.templates || []);
-    }
-    if (profRes.ok) {
-      const j = await profRes.json();
-      setReviewerProfile(j.profile);
-    }
-    if (abRes.ok) {
-      const j = await abRes.json();
-      setAbCampaigns(j.campaigns || []);
-    }
-  }, [loadSession]);
+  }, []);
 
+  // Load initial server session once on mount
   useEffect(() => {
+    let active = true;
     (async () => {
       setLoading(true);
       await loadSession();
-      setLoading(false);
+      if (active) setLoading(false);
     })();
+    return () => {
+      active = false;
+    };
   }, [loadSession]);
 
+  // Fetch workspace data whenever authenticated user ID becomes available
+  const sessionUserId = sessionUser?.id || "";
   useEffect(() => {
-    if (sessionUser) {
-      refreshLists();
-    }
-  }, [sessionUser, refreshLists]);
+    if (!sessionUserId) return;
+    void refreshLists();
+  }, [sessionUserId, refreshLists]);
 
-  async function connectServerSession() {
+  // Automatically sync Privy login -> RMV server session (eliminates manual "Create server session" click)
+  const privyUserId = privy.user?.id || "";
+  useEffect(() => {
+    if (loading || sessionUserId) return;
+    if (!privy.ready || !privy.authenticated || !privyUserId) return;
+    if (autoSyncTriedRef.current === privyUserId) return;
+    autoSyncTriedRef.current = privyUserId;
+
+    let cancelled = false;
+    setSyncingSession(true);
+    (async () => {
+      try {
+        const accessToken = (await privy.getAccessToken?.()) || "";
+        await createServerSession({
+          privyUserId,
+          email: privy.user?.email?.address ?? "",
+          wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
+          accessToken,
+        });
+        if (!cancelled) {
+          await loadSession();
+          flash("ok", "Signed in and ready.");
+        }
+      } catch (e) {
+        if (!cancelled) {
+          flash("error", e?.message || "Could not connect server session.");
+        }
+      } finally {
+        if (!cancelled) setSyncingSession(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    loading,
+    sessionUserId,
+    privy.ready,
+    privy.authenticated,
+    privyUserId,
+    privy,
+    solanaWallets,
+    loadSession,
+    flash,
+  ]);
+
+  async function handleSignIn() {
     flash("", "");
-    if (!privy.authenticated) {
+    try {
+      if (privy.authenticated && privy.user?.id) {
+        autoSyncTriedRef.current = "";
+        setSyncingSession(true);
+        const accessToken = (await privy.getAccessToken?.()) || "";
+        await createServerSession({
+          privyUserId: privy.user.id,
+          email: privy.user.email?.address ?? "",
+          wallet: solanaWallets[0]?.address || privy.user.wallet?.address || "",
+          accessToken,
+        });
+        await loadSession();
+        flash("ok", "Connected.");
+        setSyncingSession(false);
+        return;
+      }
       await privy.login();
+    } catch (e) {
+      setSyncingSession(false);
+      flash("error", e?.message || "Sign-in cancelled or failed.");
     }
-    const u = privy.user;
-    if (!u?.id) {
-      flash("error", "Privy did not return a user.");
-      return;
-    }
-    const accessToken = (await privy.getAccessToken?.()) || "";
-    await createServerSession({
-      privyUserId: u.id,
-      email: u.email?.address ?? "",
-      wallet: u.wallet?.address ?? "",
-      accessToken,
-    });
-    await loadSession();
-    await refreshLists();
-    flash("ok", "Connected. You can upload and create review requests.");
   }
 
-  async function logout() {
-    await fetch("/api/auth/session", { method: "DELETE", credentials: "include" });
-    await privy.logout?.();
+  async function handleLogout() {
+    try {
+      await fetch("/api/auth/session", { method: "DELETE", credentials: "include" });
+      await privy.logout?.();
+    } catch {
+      // continue clearing local state
+    }
+    autoSyncTriedRef.current = "";
     setSessionUser(null);
     setVideos([]);
     setMyRequests([]);
     setOpenRequests([]);
+    setTemplates([]);
+    setReviewerProfile(null);
+    setAbCampaigns([]);
+    setExpandedRequestId("");
+    setExpandedReviews([]);
+    setSummaryData(null);
+    setReadinessData(null);
+    setAbInsight(null);
+    setWatchingRequestId("");
+    flash("ok", "Signed out.");
   }
 
-  async function runUpload(e) {
+  async function handleUpload(e) {
     e.preventDefault();
-    if (!sessionUser) {
-      flash("error", "Connect your session first.");
+    if (!title.trim()) {
+      flash("error", "Enter a video title.");
       return;
     }
     if (!file) {
-      flash("error", "Choose a video file.");
-      return;
-    }
-    if (!uploadTitle.trim()) {
-      flash("error", "Title is required.");
+      flash("error", "Choose a video file (.mp4, .webm, .mov, or .mkv).");
       return;
     }
     setUploading(true);
@@ -269,58 +332,53 @@ function DashboardInner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ filename: file.name }),
+        body: JSON.stringify({ filename: file.name, sizeBytes: file.size }),
       });
-      if (!signRes.ok) throw new Error("Sign failed");
-      const sign = await signRes.json();
-      const maxB = Number(sign.maxBytes || 0);
-      if (maxB > 0 && file.size > maxB) {
-        throw new Error(`File exceeds limit (${Math.round(maxB / (1024 * 1024))} MB).`);
+      const signJson = await signRes.json().catch(() => ({}));
+      if (!signRes.ok) {
+        throw new Error(signJson.error || "Could not prepare upload");
       }
+
       let blobUrl = "";
-      if (sign.provider === "vercel-blob" && sign.clientToken) {
-        const { upload } = await import("@vercel/blob/client");
-        const uploaded = await upload(sign.storageKey, file, {
+      if (signJson.provider === "vercel-blob" && signJson.clientToken) {
+        flash("ok", "Uploading video file…");
+        const uploaded = await put(signJson.storageKey, file, {
           access: "public",
-          token: sign.clientToken,
+          token: signJson.clientToken,
         });
         blobUrl = uploaded.url;
       } else {
-        flash("error", sign.note || "Blob token not configured; cannot upload binary.");
-        setUploading(false);
-        return;
+        throw new Error(signJson.note || "Video storage is not configured in this environment.");
       }
+
+      // Single server call saves video + registers with Panorama once (no duplicate registration)
       const vRes = await fetch("/api/videos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          storageKey: sign.storageKey,
+          storageKey: signJson.storageKey,
           blobUrl,
-          title: uploadTitle.trim(),
-          description: uploadDesc.trim(),
+          title: title.trim(),
+          description: description.trim(),
           filename: file.name,
           mimeType: file.type || "video/mp4",
         }),
       });
       const vJson = await vRes.json().catch(() => ({}));
-      if (!vRes.ok) throw new Error(vJson.error || "Saving video failed");
-      const savedVideo = vJson.video;
-      if (savedVideo?.id) {
-        await registerPanoramaAfterUpload(savedVideo.id, uploadTitle.trim(), blobUrl, {
-          filename: file.name,
-          mimeType: file.type || "video/mp4",
-        });
+      if (!vRes.ok) {
+        throw new Error(vJson.error || "Failed to save video metadata");
       }
+
+      setTitle("");
+      setDescription("");
       setFile(null);
-      setUploadTitle("");
-      setUploadDesc("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (vJson.video?.id) {
+        setReqVideoId(vJson.video.id);
+      }
       await refreshLists();
-      const panoNote =
-        vJson.panorama?.ok && vJson.panorama?.panoramaVideoId
-          ? " Registered with Panorama for ad-backed playback."
-          : "";
-      flash("ok", `Video saved.${panoNote}`);
+      flash("ok", "Video uploaded! You can now publish a review request.");
     } catch (err) {
       flash("error", err?.message || "Upload failed");
     } finally {
@@ -328,26 +386,53 @@ function DashboardInner() {
     }
   }
 
-  async function createRequest(e) {
+  async function toggleVideoPublic(video) {
+    setBusyAction(`pub:${video.id}`);
+    try {
+      const next = !(video.is_public || video.isPublic);
+      const res = await fetch(`/api/videos/${encodeURIComponent(video.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ isPublic: next }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "Update failed");
+      await refreshLists();
+      flash("ok", next ? "Video is now visible on Discover." : "Video set to private.");
+    } catch (err) {
+      flash("error", err?.message || "Could not update video visibility.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function deleteVideo(video) {
+    setBusyAction(`delvid:${video.id}`);
+    try {
+      const res = await fetch(`/api/videos/${encodeURIComponent(video.id)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "Delete failed");
+      if (reqVideoId === video.id) setReqVideoId("");
+      await refreshLists();
+      flash("ok", `Deleted "${video.title}".`);
+    } catch (err) {
+      flash("error", err?.message || "Could not delete video.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function handleCreateRequest(e) {
     e.preventDefault();
     if (!reqVideoId) {
-      flash("error", "Pick a video for this request.");
+      flash("error", "Select a video first.");
       return;
     }
-    let audienceJson = {};
-    if (audienceJsonText.trim()) {
-      try {
-        audienceJson = JSON.parse(audienceJsonText);
-        if (audienceJson === null || typeof audienceJson !== "object" || Array.isArray(audienceJson)) {
-          throw new Error("Audience must be a JSON object");
-        }
-      } catch (e) {
-        flash("error", e?.message || "Invalid audience JSON");
-        return;
-      }
-    }
-    setSubmittingReq(true);
-    flash("", "");
+    setCreatingReq(true);
     try {
       const res = await fetch("/api/review-requests", {
         method: "POST",
@@ -360,153 +445,110 @@ function DashboardInner() {
           templateSlug,
           reviewMode,
           hookSeconds: Number(hookSeconds) || 10,
-          audienceJson,
         }),
       });
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        throw new Error(j.error || "Request failed");
-      }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "Could not create request");
       setGoals("");
       await refreshLists();
       flash("ok", "Review request published.");
     } catch (err) {
-      flash("error", err?.message || "Could not create request");
+      flash("error", err?.message || "Could not create review request.");
     } finally {
-      setSubmittingReq(false);
+      setCreatingReq(false);
     }
   }
 
-  function setScoreForRequest(requestId, key, val) {
-    setScoresByReq((prev) => ({
-      ...prev,
-      [requestId]: { ...defaultScores(), ...prev[requestId], [key]: Number(val) },
-    }));
-  }
-
-  async function submitReview(requestId) {
-    const body = (reviewBodies[requestId] || "").trim();
-    if (body.length < 10) {
-      flash("error", "Review must be at least 10 characters.");
-      return;
-    }
-    const walletAddress = solanaWallet?.address || privy.user?.wallet?.address || "";
-    if (!walletAddress) {
-      flash("error", "Connect a wallet in Privy to sign reviews on Comment Protocol.");
-      await privy.login();
-      return;
-    }
-    const scores = { ...defaultScores(), ...scoresByReq[requestId] };
-    const keepWatching = keepByReq[requestId] || "maybe";
-    setSubmittingReviewId(requestId);
-    flash("", "");
+  async function updateRequestStatus(requestId, status) {
+    setBusyAction(`status:${requestId}`);
     try {
-      const accessToken = (await privy.getAccessToken?.()) || "";
-      const protocolResult = await postReviewRequestComment({
-        requestId,
-        body,
-        walletAddress,
-        accessToken,
-        signMessage: async (message, address) => {
-          const { signature } = await signMessage({ message }, { address, uiOptions: { showWalletUIs: false } });
-          return signature;
-        },
-      });
-      const res = await fetch(`/api/review-requests/${requestId}/reviews`, {
-        method: "POST",
+      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}`, {
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({
-          body,
-          scores,
-          keepWatching,
-          protocolCommentId: protocolResult.id || "",
-          protocolCid: protocolResult.cid || "",
-        }),
+        body: JSON.stringify({ status }),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || "Submit failed");
-      setReviewBodies((prev) => ({ ...prev, [requestId]: "" }));
+      if (!res.ok) throw new Error(j.error || "Status update failed");
       await refreshLists();
-      flash("ok", `Review submitted on Comment Protocol (${j.reviewCount} total).`);
+      flash("ok", `Request marked ${status}.`);
     } catch (err) {
-      flash("error", err?.message || "Could not submit review");
+      flash("error", err?.message || "Could not update request status.");
     } finally {
-      setSubmittingReviewId("");
+      setBusyAction("");
     }
   }
 
-  async function upvoteProtocolComment(commentId) {
+  async function deleteRequest(requestId) {
+    setBusyAction(`delreq:${requestId}`);
     try {
-      const accessToken = (await privy.getAccessToken?.()) || "";
-      if (!accessToken) {
-        flash("error", "Sign in to vote on reviews.");
-        return;
-      }
-      await voteProtocolComment(commentId, true, accessToken);
-      if (expandedRequestId) {
-        const comments = await fetchReviewRequestComments(expandedRequestId);
-        setProtocolComments(comments);
-      }
-    } catch (e) {
-      flash("error", e?.message || "Vote failed");
+      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "Delete failed");
+      if (expandedRequestId === requestId) setExpandedRequestId("");
+      await refreshLists();
+      flash("ok", "Review request deleted.");
+    } catch (err) {
+      flash("error", err?.message || "Could not delete request.");
+    } finally {
+      setBusyAction("");
     }
   }
 
-  async function createAbCampaignSubmit(e) {
+  async function handleCreateAb(e) {
     e.preventDefault();
     if (!abVideoA || !abVideoB || abVideoA === abVideoB) {
-      flash("error", "Pick two different videos for A/B.");
+      flash("error", "Pick two different videos for Variant A and Variant B.");
       return;
     }
-    setSubmittingAb(true);
-    flash("", "");
+    setCreatingAb(true);
     try {
       const res = await fetch("/api/ab-campaigns", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          title: abTitle.trim() || "A/B test",
+          title: abTitle.trim() || "A/B video comparison",
           goals: abGoals.trim(),
-          reviewerTarget: Number(reviewerTarget) || 10,
+          reviewerTarget: Number(abTarget) || 10,
           templateSlug,
-          reviewMode,
-          hookSeconds: Number(hookSeconds) || 10,
+          reviewMode: abMode,
+          hookSeconds: Number(abHookSec) || 10,
           variants: [
-            { videoId: abVideoA, label: abLabelA.trim() || "A" },
-            { videoId: abVideoB, label: abLabelB.trim() || "B" },
+            { videoId: abVideoA, label: "A" },
+            { videoId: abVideoB, label: "B" },
           ],
         }),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || "A/B create failed");
+      if (!res.ok) throw new Error(j.error || "Could not create A/B campaign");
+      setAbTitle("");
       setAbGoals("");
       await refreshLists();
-      flash("ok", `A/B campaign created (${j.campaignId}). Each variant has its own review request.`);
+      flash("ok", "A/B campaign launched with review requests for both cuts.");
     } catch (err) {
-      flash("error", err?.message || "Could not create A/B campaign");
+      flash("error", err?.message || "Could not create A/B campaign.");
     } finally {
-      setSubmittingAb(false);
+      setCreatingAb(false);
     }
   }
 
-  async function reportOpenRequest(requestId) {
-    const reason = window.prompt("Report this review request (min 3 chars)", "policy or safety concern");
-    if (!reason || reason.length < 3) return;
-    flash("", "");
+  async function loadAbInsight(campaignId) {
+    setLoadingAbId(campaignId);
     try {
-      const res = await fetch("/api/reports", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const res = await fetch(`/api/ab-campaigns/${encodeURIComponent(campaignId)}`, {
         credentials: "include",
-        body: JSON.stringify({ targetType: "review_request", targetId: requestId, reason }),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || "Report failed");
-      flash("ok", "Report submitted.");
-    } catch (e) {
-      flash("error", e?.message || "Could not submit report");
+      if (!res.ok) throw new Error(j.error || "Could not load comparison");
+      setAbInsight(j);
+    } catch (err) {
+      flash("error", err?.message || "Could not load A/B comparison.");
+    } finally {
+      setLoadingAbId("");
     }
   }
 
@@ -514,613 +556,1122 @@ function DashboardInner() {
     if (expandedRequestId === requestId) {
       setExpandedRequestId("");
       setExpandedReviews([]);
-      setProtocolComments([]);
-      setSummaryJson("");
-      setBenchmarkJson("");
+      setSummaryData(null);
+      setReadinessData(null);
       return;
     }
-    const [res, protocol] = await Promise.all([
-      fetch(`/api/review-requests/${requestId}/reviews`, { credentials: "include" }),
-      fetchReviewRequestComments(requestId).catch(() => []),
-    ]);
-    if (!res.ok) {
-      flash("error", "Could not load reviews.");
-      return;
-    }
-    const data = await res.json();
     setExpandedRequestId(requestId);
-    setExpandedReviews(data.reviews || []);
-    setProtocolComments(protocol);
-    setSummaryJson("");
-    setBenchmarkJson("");
-  }
-
-  function mergedReviewsForDisplay() {
-    const scoresByProtocolId = new Map();
-    for (const rev of expandedReviews) {
-      const pid = rev.protocol_comment_id || rev.protocolCommentId;
-      if (pid) scoresByProtocolId.set(pid, rev);
+    setSummaryData(null);
+    setReadinessData(null);
+    try {
+      const [revRes, readyRes] = await Promise.all([
+        fetch(`/api/review-requests/${encodeURIComponent(requestId)}/reviews`, {
+          credentials: "include",
+        }),
+        fetch(`/api/review-requests/${encodeURIComponent(requestId)}/readiness`, {
+          credentials: "include",
+        }),
+      ]);
+      if (revRes.ok) {
+        setExpandedReviews((await revRes.json()).reviews || []);
+      }
+      if (readyRes.ok) {
+        setReadinessData((await readyRes.json()).readiness || null);
+      }
+      // Best-effort protocol thread check (no blocking failure)
+      void fetchReviewRequestThread(requestId).catch(() => {});
+    } catch {
+      flash("error", "Could not load reviews.");
     }
-    if (protocolComments.length > 0) {
-      return protocolComments.map((c) => {
-        const meta = scoresByProtocolId.get(c._id);
-        return {
-          id: c._id,
-          author: c.author,
-          body: c.comment,
-          points: c.points,
-          scores: meta?.scores,
-          keep_watching: meta?.keep_watching || meta?.keepWatching,
-          source: "protocol",
-        };
-      });
-    }
-    return expandedReviews.map((rev) => ({
-      id: rev.id,
-      author: rev.reviewer_email || rev.reviewer_user_id,
-      body: rev.body,
-      points: null,
-      scores: rev.scores,
-      keep_watching: rev.keep_watching,
-      source: "postgres",
-    }));
   }
 
   async function loadSummary(requestId) {
-    setLoadingInsight("summary");
-    flash("", "");
+    setLoadingInsight(`sum:${requestId}`);
     try {
-      const res = await fetch(`/api/review-requests/${requestId}/summary`, { credentials: "include" });
+      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/summary`, {
+        credentials: "include",
+      });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || "Summary failed");
-      setSummaryJson(JSON.stringify(j.summary, null, 2));
-    } catch (e) {
-      flash("error", e?.message || "Summary failed");
+      if (!res.ok) throw new Error(j.error || "Could not generate summary");
+      setSummaryData({ requestId, ...j });
+    } catch (err) {
+      flash("error", err?.message || "Could not load summary.");
     } finally {
       setLoadingInsight("");
     }
   }
 
-  async function loadBenchmark(requestId) {
-    setLoadingInsight("benchmark");
-    flash("", "");
+  async function postBounty(requestId) {
+    const dollars = Number(bountyDrafts[requestId]?.dollars ?? 25);
+    const pct = Number(bountyDrafts[requestId]?.pct ?? 20);
+    const amountCents = Math.round(dollars * 100);
+    if (!Number.isFinite(amountCents) || amountCents < 100) {
+      flash("error", "Minimum bounty is $1.00.");
+      return;
+    }
+    setBusyAction(`bounty:${requestId}`);
     try {
-      const res = await fetch(`/api/review-requests/${requestId}/benchmark`, { credentials: "include" });
+      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/bounty`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ amountCents, minTopPercentile: pct }),
+      });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || "Benchmark failed");
-      setBenchmarkJson(JSON.stringify(j, null, 2));
-    } catch (e) {
-      flash("error", e?.message || "Benchmark failed");
+      if (!res.ok) throw new Error(j.error || "Could not create bounty");
+      setBountyRefreshKey((k) => k + 1);
+      await refreshLists();
+      flash("ok", `Bounty of $${(amountCents / 100).toFixed(2)} created. Fund escrow below.`);
+    } catch (err) {
+      flash("error", err?.message || "Could not create bounty.");
     } finally {
-      setLoadingInsight("");
+      setBusyAction("");
     }
   }
 
-  async function loadAbInsight(campaignId) {
-    setLoadingInsight("ab");
-    flash("", "");
+  async function settleRequestBounty(requestId) {
+    setBusyAction(`settle:${requestId}`);
     try {
-      const res = await fetch(`/api/ab-campaigns/${campaignId}`, { credentials: "include" });
+      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/bounty/settle`, {
+        method: "POST",
+        credentials: "include",
+      });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || "Insight failed");
-      flash("ok", j.suggestedWinner ? `Suggested winner: ${j.suggestedWinner.label}` : "Not enough scored reviews yet to call a winner.");
-    } catch (e) {
-      flash("error", e?.message || "Insight failed");
+      if (!res.ok) throw new Error(j.error || "Could not settle bounty");
+      setBountyRefreshKey((k) => k + 1);
+      await refreshLists();
+      flash("ok", `Settled bounty to ${j.winnerCount} top reviewer(s).`);
+    } catch (err) {
+      flash("error", err?.message || "Settlement failed.");
     } finally {
-      setLoadingInsight("");
+      setBusyAction("");
     }
   }
 
-  if (loading) {
-    return (
-      <div className="dashboard">
-        <p className="muted">Loading…</p>
-      </div>
-    );
+  async function submitReview(requestId) {
+    const body = (reviewDrafts[requestId] || "").trim();
+    if (body.length < 10) {
+      flash("error", "Write at least 10 characters of constructive feedback.");
+      return;
+    }
+    const scores = { ...DEFAULT_SCORES, ...(scoreDrafts[requestId] || {}) };
+    const keepWatching = keepDrafts[requestId] || "maybe";
+
+    setSubmittingReviewId(requestId);
+    flash("", "");
+    try {
+      // 1. Save to RMV FIRST so validation/duplicate checks pass before publishing publicly
+      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/reviews`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ body, scores, keepWatching }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(j.error || "Could not submit review");
+      }
+
+      // 2. Best-effort sign & publish to Comment Protocol, then link comment ID via PATCH
+      const solWallet = solanaWallets[0];
+      const evmWallet = evmWallets[0];
+      const walletAddress = solWallet?.address || evmWallet?.address || "";
+      let protocolLinked = false;
+      if (walletAddress && privy.authenticated && j.reviewId) {
+        try {
+          const accessToken = (await privy.getAccessToken?.()) || "";
+          const posted = await postReviewRequestComment({
+            requestId,
+            walletAddress,
+            body,
+            accessToken,
+            signMessage: async (message, addr) => {
+              if (solWallet && solWallet.address === addr && typeof solWallet.signMessage === "function") {
+                const bytes = await solWallet.signMessage(new TextEncoder().encode(message));
+                return typeof bytes === "string" ? bytes : bs58.encode(bytes);
+              }
+              const { signature } = await signEvmMessage(
+                { message },
+                { address: addr, uiOptions: { showWalletUIs: false } },
+              );
+              return signature;
+            },
+          });
+          if (posted?.id) {
+            await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/reviews`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              body: JSON.stringify({
+                reviewId: j.reviewId,
+                protocolCommentId: posted.id,
+                protocolCid: posted.cid || "",
+              }),
+            });
+            protocolLinked = true;
+          }
+        } catch {
+          // RMV review is already safely persisted
+        }
+      }
+
+      setReviewDrafts((d) => ({ ...d, [requestId]: "" }));
+      setWatchingRequestId("");
+      await refreshLists();
+      flash(
+        "ok",
+        protocolLinked
+          ? `Review submitted & signed on Comment Protocol (${j.reviewCount} total).`
+          : `Review submitted (${j.reviewCount} total).`,
+      );
+    } catch (err) {
+      flash("error", err?.message || "Could not submit review.");
+    } finally {
+      setSubmittingReviewId("");
+    }
   }
+
+  async function handleSubmitReport(e) {
+    e.preventDefault();
+    if (!reportTarget || reportReason.trim().length < 3) {
+      flash("error", "Enter a brief reason (at least 3 characters).");
+      return;
+    }
+    setSubmittingReport(true);
+    try {
+      const res = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          targetType: reportTarget.targetType,
+          targetId: reportTarget.targetId,
+          reason: reportReason.trim(),
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "Could not submit report");
+      setReportTarget(null);
+      setReportReason("");
+      flash("ok", "Report submitted to moderation.");
+    } catch (err) {
+      flash("error", err?.message || "Report failed.");
+    } finally {
+      setSubmittingReport(false);
+    }
+  }
+
+  const selectedTemplate = templates.find((t) => t.slug === templateSlug);
+  const unreviewedCount = openRequests.filter((r) => !r.already_reviewed).length;
 
   return (
     <div className="dashboard">
-      <nav className="nav-top" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
-        <Link href="/">← Marketing</Link>
-        <Link href="/demo">Demo</Link>
-        <Link href="/dashboard">Dashboard</Link>
-        <Link href="/privacy">Privacy</Link>
-        <Link href="/terms">Terms</Link>
-        <Link href="/admin">Admin</Link>
-        <Link href="/discover">Discover</Link>
-      </nav>
-
-      <h1>creator + reviewer studio</h1>
-      <ProtocolShowcase compact />
-
-      {msg.text ? <p className={`msg ${msg.type}`}>{msg.text}</p> : null}
-
-      <section className="panel">
-        <h2>1. Session</h2>
-        {!sessionUser ? (
-          <div>
-            <p className="muted">Sign in with Privy, then mint a server session cookie for API calls.</p>
-            <button type="button" className="btn btn-primary" onClick={connectServerSession}>
-              {privy.authenticated ? "Create server session" : "Login with Privy"}
+      <SiteHeader
+        rightSlot={
+          sessionUser ? (
+            <button type="button" className="btn btn-sm btn-secondary" onClick={handleLogout}>
+              Sign out
             </button>
-          </div>
-        ) : (
-          <div>
-            <p>
-              Logged in as <strong>{sessionUser.email || sessionUser.privyUserId}</strong>
+          ) : null
+        }
+      />
+
+      <div className="item-card__head" style={{ marginBottom: "0.75rem" }}>
+        <div>
+          <h1 style={{ marginBottom: "0.25rem" }}>Creator &amp; Reviewer Studio</h1>
+          {sessionUser ? (
+            <p className="muted" style={{ margin: 0 }}>
+              Signed in{sessionUser.email ? ` as ${sessionUser.email}` : ""} ·{" "}
+              {videos.length} videos · {myRequests.length} requests · {unreviewedCount} open to review
             </p>
-            {reviewerProfile ? (
-              <p className="muted" style={{ marginTop: "0.35rem" }}>
-                Reviewer stats: {reviewerProfile.reviews_completed ?? 0} reviews completed · credibility{" "}
-                {Number(reviewerProfile.credibility_score ?? 0).toFixed(1)} / 99
-              </p>
-            ) : null}
-            <button type="button" className="btn btn-secondary" onClick={logout}>
-              Logout
-            </button>
-          </div>
-        )}
-      </section>
+          ) : null}
+        </div>
+      </div>
 
-      {sessionUser ? (
+      {msg.text ? (
+        <div
+          className={`msg ${msg.type} toast-bar`}
+          role={msg.type === "error" ? "alert" : "status"}
+        >
+          {msg.text}
+        </div>
+      ) : null}
+
+      {loading || syncingSession ? (
+        <section className="panel">
+          <p className="muted">{syncingSession ? "Connecting your account…" : "Loading studio…"}</p>
+        </section>
+      ) : !sessionUser ? (
+        <section className="panel">
+          <h2>Sign in to get started</h2>
+          <p className="muted">
+            Connect with email, social login, or wallet via Privy. Your workspace session syncs automatically.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!privy.ready}
+            onClick={handleSignIn}
+          >
+            {privy.authenticated ? "Finish connecting session" : "Sign in with Privy"}
+          </button>
+          <div style={{ marginTop: "1rem" }}>
+            <ProtocolShowcase compact />
+          </div>
+        </section>
+      ) : (
         <>
-          <section className="panel">
-            <h2>2. Upload video (Vercel Blob)</h2>
-            <p className="muted">Requires BLOB_READ_WRITE_TOKEN on the project.</p>
-            <form onSubmit={runUpload}>
-              <div className="field">
-                <label htmlFor="vf">Video file</label>
-                <input
-                  id="vf"
-                  type="file"
-                  accept=".mp4,.webm,.mov,.mkv,video/*"
-                  onChange={(ev) => setFile(ev.target.files?.[0] || null)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="vt">Title</label>
-                <input id="vt" value={uploadTitle} onChange={(e) => setUploadTitle(e.target.value)} />
-              </div>
-              <div className="field">
-                <label htmlFor="vd">Description</label>
-                <textarea id="vd" value={uploadDesc} onChange={(e) => setUploadDesc(e.target.value)} />
-              </div>
-              <button className="btn btn-primary" type="submit" disabled={uploading}>
-                {uploading ? "Uploading…" : "Upload & save"}
+          <div className="tabs" role="tablist" aria-label="Studio sections">
+            {TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                className={activeTab === tab.id ? "tab-btn tab-btn--active" : "tab-btn"}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+                {tab.id === "queue" && unreviewedCount > 0 ? ` (${unreviewedCount})` : ""}
               </button>
-            </form>
-          </section>
+            ))}
+          </div>
 
-          <section className="panel">
-            <h2>3. Request reviewers</h2>
-            <form onSubmit={createRequest}>
-              <div className="field">
-                <label htmlFor="rv">Video</label>
-                <select id="rv" value={reqVideoId} onChange={(e) => setReqVideoId(e.target.value)}>
-                  <option value="">Select a saved video</option>
-                  {videos.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="tpl">Review template</label>
-                <select id="tpl" value={templateSlug} onChange={(e) => setTemplateSlug(e.target.value)}>
-                  {templates.length === 0 ? (
-                    <option value="general">General (loading templates…)</option>
-                  ) : (
-                    templates.map((t) => (
-                      <option key={t.slug} value={t.slug}>
-                        {t.name} ({t.category})
-                      </option>
-                    ))
-                  )}
-                </select>
-                {templates.find((t) => t.slug === templateSlug)?.dropoff_prompt ? (
-                  <p className="muted" style={{ marginTop: "0.35rem", fontSize: "0.9rem" }}>
-                    Drop-off prompt: {templates.find((t) => t.slug === templateSlug).dropoff_prompt}
-                  </p>
-                ) : null}
-              </div>
-              <div className="field">
-                <span>Review mode</span>
-                <div style={{ display: "flex", gap: "1rem", marginTop: "0.25rem" }}>
-                  <label>
+          {/* TAB 1: MY VIDEOS */}
+          {activeTab === "videos" ? (
+            <div style={{ display: "grid", gap: "1rem" }}>
+              <section className="panel" style={{ marginBottom: 0 }}>
+                <h2>Upload a video cut</h2>
+                <form onSubmit={handleUpload}>
+                  <div className="field">
+                    <label htmlFor="vid-title">Title</label>
                     <input
-                      type="radio"
-                      name="reviewMode"
-                      checked={reviewMode === "full"}
-                      onChange={() => setReviewMode("full")}
-                    />{" "}
-                    Full video
-                  </label>
-                  <label>
-                    <input
-                      type="radio"
-                      name="reviewMode"
-                      checked={reviewMode === "hook"}
-                      onChange={() => setReviewMode("hook")}
-                    />{" "}
-                    Hook only (first seconds)
-                  </label>
-                </div>
-              </div>
-              {reviewMode === "hook" ? (
-                <div className="field">
-                  <label htmlFor="hs">Hook length (seconds, 3–120)</label>
-                  <input
-                    id="hs"
-                    type="number"
-                    min={3}
-                    max={120}
-                    value={hookSeconds}
-                    onChange={(e) => setHookSeconds(e.target.value)}
-                  />
-                </div>
-              ) : null}
-              <div className="field">
-                <label htmlFor="aud">Audience descriptor (JSON, optional — e.g. simulated targeting)</label>
-                <textarea
-                  id="aud"
-                  value={audienceJsonText}
-                  onChange={(e) => setAudienceJsonText(e.target.value)}
-                  placeholder='{"age":"25-34","interest":"sports"}'
-                  rows={2}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="goals">Goals / prompt for reviewers</label>
-                <textarea
-                  id="goals"
-                  value={goals}
-                  onChange={(e) => setGoals(e.target.value)}
-                  placeholder="e.g. Focus on hook in first 5s, pacing in act 2, and audio clarity."
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="rt">Reviewer target (auto-closes at this count)</label>
-                <input
-                  id="rt"
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={reviewerTarget}
-                  onChange={(e) => setReviewerTarget(e.target.value)}
-                />
-              </div>
-              <button className="btn btn-primary" type="submit" disabled={submittingReq}>
-                {submittingReq ? "Publishing…" : "Publish review request"}
-              </button>
-            </form>
-          </section>
-
-          <section className="panel">
-            <h2>3b. A/B video test (two variants)</h2>
-            <p className="muted">
-              Creates one campaign and two parallel review requests (same goals, template, and reviewer target per
-              variant). Compare results in “Your review requests” and use “Winner preview” below.
-            </p>
-            <form onSubmit={createAbCampaignSubmit}>
-              <div className="field">
-                <label htmlFor="abt">Campaign title</label>
-                <input id="abt" value={abTitle} onChange={(e) => setAbTitle(e.target.value)} />
-              </div>
-              <div className="field">
-                <label htmlFor="aba">Variant A — video</label>
-                <select id="aba" value={abVideoA} onChange={(e) => setAbVideoA(e.target.value)}>
-                  <option value="">Select video</option>
-                  {videos.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="abala">Variant A label</label>
-                <input id="abala" value={abLabelA} onChange={(e) => setAbLabelA(e.target.value)} maxLength={32} />
-              </div>
-              <div className="field">
-                <label htmlFor="abb">Variant B — video</label>
-                <select id="abb" value={abVideoB} onChange={(e) => setAbVideoB(e.target.value)}>
-                  <option value="">Select video</option>
-                  {videos.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="ablb">Variant B label</label>
-                <input id="ablb" value={abLabelB} onChange={(e) => setAbLabelB(e.target.value)} maxLength={32} />
-              </div>
-              <div className="field">
-                <label htmlFor="abg">Goals (shared across variants)</label>
-                <textarea id="abg" value={abGoals} onChange={(e) => setAbGoals(e.target.value)} />
-              </div>
-              <button className="btn btn-primary" type="submit" disabled={submittingAb}>
-                {submittingAb ? "Creating…" : "Create A/B campaign"}
-              </button>
-            </form>
-            {abCampaigns.length > 0 ? (
-              <div style={{ marginTop: "1rem" }}>
-                <h3 style={{ fontSize: "0.95rem" }}>Your A/B campaigns</h3>
-                <ul>
-                  {abCampaigns.map((c) => (
-                    <li key={c.id} style={{ marginBottom: "0.5rem" }}>
-                      <strong>{c.title}</strong>{" "}
-                      <button type="button" className="btn btn-secondary" onClick={() => loadAbInsight(c.id)}>
-                        Winner preview
-                      </button>
-                      <div className="muted" style={{ fontSize: "0.85rem" }}>
-                        {(c.variants || []).map((v) => (
-                          <span key={v.id || v.review_request_id} style={{ marginRight: "0.75rem" }}>
-                            {v.label}: request {v.review_request_id || v.reviewRequestId}
-                          </span>
-                        ))}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </section>
-
-          <section className="panel">
-            <h2>4. Your review requests</h2>
-            {myRequests.length === 0 ? (
-              <p className="muted">None yet.</p>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Video</th>
-                      <th>Template</th>
-                      <th>Mode</th>
-                      <th>A/B</th>
-                      <th>Status</th>
-                      <th>Progress</th>
-                      <th>Goals</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {myRequests.map((r) => (
-                      <tr key={r.id}>
-                        <td>{r.video_title}</td>
-                        <td>{r.template_slug || r.templateSlug || "—"}</td>
-                        <td>
-                          {r.review_mode || r.reviewMode || "full"}
-                          {(r.review_mode || r.reviewMode) === "hook"
-                            ? ` (${r.hook_seconds ?? r.hookSeconds ?? 10}s)`
-                            : ""}
-                        </td>
-                        <td>{r.ab_label || r.abLabel || "—"}</td>
-                        <td>{r.status}</td>
-                        <td>
-                          {r.review_count ?? 0} / {r.reviewer_target ?? r.reviewerTarget}
-                        </td>
-                        <td style={{ maxWidth: 220 }}>{r.goals}</td>
-                        <td>
-                          <button type="button" className="btn btn-secondary" onClick={() => toggleReviews(r.id)}>
-                            {expandedRequestId === r.id ? "Hide reviews" : "View reviews"}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {expandedRequestId ? (
-                  <div style={{ marginTop: "0.75rem" }}>
-                    <h3 style={{ fontSize: "0.95rem" }}>Reviews</h3>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.5rem" }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        disabled={!!loadingInsight}
-                        onClick={() => loadSummary(expandedRequestId)}
-                      >
-                        {loadingInsight === "summary" ? "Summarizing…" : "AI summary (top issues / strengths)"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        disabled={!!loadingInsight}
-                        onClick={() => loadBenchmark(expandedRequestId)}
-                      >
-                        {loadingInsight === "benchmark" ? "Loading…" : "Benchmark (illustrative %)"}
-                      </button>
-                    </div>
-                    {summaryJson ? (
-                      <pre style={{ fontSize: "0.8rem", overflow: "auto", maxHeight: 240 }}>{summaryJson}</pre>
-                    ) : null}
-                    {benchmarkJson ? (
-                      <pre style={{ fontSize: "0.8rem", overflow: "auto", maxHeight: 200 }}>{benchmarkJson}</pre>
-                    ) : null}
-                    {mergedReviewsForDisplay().length === 0 ? (
-                      <p className="muted">No reviews yet.</p>
-                    ) : (
-                      <ul>
-                        {mergedReviewsForDisplay().map((rev) => (
-                          <li key={rev.id} style={{ marginBottom: "0.6rem" }}>
-                            <span className="muted">{rev.author}</span>
-                            {rev.source === "protocol" ? (
-                              <span className="muted"> · Comment Protocol</span>
-                            ) : null}
-                            {typeof rev.points === "number" ? (
-                              <span className="muted"> · score {rev.points}</span>
-                            ) : null}
-                            {rev.keep_watching ? (
-                              <span className="muted"> · keep watching: {rev.keep_watching}</span>
-                            ) : null}
-                            {rev.scores && Object.keys(rev.scores).length > 0 ? (
-                              <div className="muted" style={{ fontSize: "0.85rem" }}>
-                                Scores: {JSON.stringify(rev.scores)}
-                              </div>
-                            ) : null}
-                            <div>{rev.body}</div>
-                            {rev.source === "protocol" ? (
-                              <button
-                                type="button"
-                                className="btn btn-secondary"
-                                style={{ marginTop: 4, fontSize: "0.8rem" }}
-                                onClick={() => upvoteProtocolComment(rev.id)}
-                              >
-                                Upvote
-                              </button>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                      id="vid-title"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="e.g. Q4 Product Launch Ad — Cut A"
+                    />
                   </div>
-                ) : null}
-              </div>
-            )}
-          </section>
+                  <div className="field">
+                    <label htmlFor="vid-desc">Description / context (optional)</label>
+                    <textarea
+                      id="vid-desc"
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Target platform, target audience, what changed in this cut…"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="vid-file">Video file (.mp4, .webm, .mov, .mkv)</label>
+                    <input
+                      ref={fileInputRef}
+                      id="vid-file"
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime,.mkv"
+                      onChange={(e) => setFile(e.target.files?.[0] || null)}
+                    />
+                  </div>
+                  <button type="submit" className="btn btn-primary" disabled={uploading}>
+                    {uploading ? "Uploading…" : "Upload video"}
+                  </button>
+                </form>
+              </section>
 
-          <section className="panel">
-            <h2>5. Open requests (review others)</h2>
-            {openRequests.length === 0 ? (
-              <p className="muted">No open requests from other users.</p>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Video</th>
-                      <th>Watch</th>
-                      <th>Goals</th>
-                      <th>Progress</th>
-                      <th>Your review</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {openRequests.map((r) => {
-                      const url = pickPlayableUrl(r);
-                      const tpl = r.template_slug || r.templateSlug;
-                      const panoramaId = pickPanoramaPlaybackId(r);
-                      const rmvVideoId = pickRmvVideoIdForPlayback(r);
-                      const canPanorama = Boolean(panoramaId || rmvVideoId || r.video_id);
-                      return (
-                        <tr key={r.id}>
-                          <td>
-                            {r.video_title}
-                            {tpl ? (
-                              <div className="muted" style={{ fontSize: "0.8rem" }}>
-                                {tpl} · {(r.review_mode || r.reviewMode) === "hook" ? "hook test" : "full"}
-                              </div>
+              <section className="panel" style={{ marginBottom: 0 }}>
+                <h2>My uploaded videos ({videos.length})</h2>
+                {videos.length === 0 ? (
+                  <p className="muted">Upload your first video above to start collecting feedback.</p>
+                ) : (
+                  videos.map((v) => {
+                    const isPublic = Boolean(v.is_public || v.isPublic);
+                    const blobUrl = v.blob_url || v.blobUrl || "";
+                    const panId = pickPanoramaPlaybackId(v);
+                    const showingPreview = previewVideoId === v.id;
+                    return (
+                      <div key={v.id} className="item-card">
+                        <div className="item-card__head">
+                          <div>
+                            <strong>{v.title}</strong>{" "}
+                            <span className={isPublic ? "badge badge--ok" : "badge badge--muted"}>
+                              {isPublic ? "Public on Discover" : "Private"}
+                            </span>
+                            {v.description ? (
+                              <p className="muted" style={{ margin: "0.25rem 0 0" }}>
+                                {v.description}
+                              </p>
                             ) : null}
-                          </td>
-                          <td>
-                            {canPanorama ? (
+                          </div>
+                          <div className="cta-row">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              onClick={() => setPreviewVideoId(showingPreview ? "" : v.id)}
+                            >
+                              {showingPreview ? "Hide preview" : "Preview"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              onClick={() => {
+                                setReqVideoId(v.id);
+                                setActiveTab("requests");
+                              }}
+                            >
+                              Request reviews
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              disabled={busyAction === `pub:${v.id}`}
+                              onClick={() => toggleVideoPublic(v)}
+                            >
+                              {isPublic ? "Make private" : "Publish to Discover"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              disabled={busyAction === `delvid:${v.id}`}
+                              onClick={() => deleteVideo(v)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                        {showingPreview ? (
+                          <PanoramaCreatorVideo
+                            compact
+                            panoramaVideoId={panId}
+                            rmvVideoId={v.id}
+                            fallbackBlobUrl={blobUrl}
+                            title={v.title}
+                          />
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </section>
+            </div>
+          ) : null}
+
+          {/* TAB 2: MY REQUESTS & A/B TESTS */}
+          {activeTab === "requests" ? (
+            <div style={{ display: "grid", gap: "1rem" }}>
+              <div className="grid-2">
+                <section className="panel" style={{ marginBottom: 0 }}>
+                  <h2>Publish a review request</h2>
+                  <form onSubmit={handleCreateRequest}>
+                    <div className="field">
+                      <label htmlFor="req-video">Video</label>
+                      <select
+                        id="req-video"
+                        value={reqVideoId}
+                        onChange={(e) => setReqVideoId(e.target.value)}
+                      >
+                        <option value="">Choose uploaded video…</option>
+                        {videos.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="req-tpl">Rubric template</label>
+                      <select
+                        id="req-tpl"
+                        value={templateSlug}
+                        onChange={(e) => setTemplateSlug(e.target.value)}
+                      >
+                        {(templates.length ? templates : [{ slug: "general", name: "General creative" }]).map(
+                          (t) => (
+                            <option key={t.slug} value={t.slug}>
+                              {t.name}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                      {selectedTemplate?.dropoff_prompt ? (
+                        <span className="muted">Prompt: {selectedTemplate.dropoff_prompt}</span>
+                      ) : null}
+                    </div>
+                    <div className="field">
+                      <label>Review mode</label>
+                      <div className="radio-row">
+                        <label className="radio-option">
+                          <input
+                            type="radio"
+                            name="reqMode"
+                            checked={reviewMode === "full"}
+                            onChange={() => setReviewMode("full")}
+                          />
+                          Full video
+                        </label>
+                        <label className="radio-option">
+                          <input
+                            type="radio"
+                            name="reqMode"
+                            checked={reviewMode === "hook"}
+                            onChange={() => setReviewMode("hook")}
+                          />
+                          Hook only
+                        </label>
+                      </div>
+                    </div>
+                    {reviewMode === "hook" ? (
+                      <div className="field">
+                        <label htmlFor="req-hook-sec">Hook window (seconds)</label>
+                        <input
+                          id="req-hook-sec"
+                          type="number"
+                          min={3}
+                          max={120}
+                          value={hookSeconds}
+                          onChange={(e) => setHookSeconds(Number(e.target.value))}
+                        />
+                      </div>
+                    ) : null}
+                    <div className="field">
+                      <label htmlFor="req-target">Target reviewer count</label>
+                      <input
+                        id="req-target"
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={reviewerTarget}
+                        onChange={(e) => setReviewerTarget(Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="req-goals">Feedback goals</label>
+                      <textarea
+                        id="req-goals"
+                        value={goals}
+                        onChange={(e) => setGoals(e.target.value)}
+                        placeholder="What specific questions should reviewers answer?"
+                      />
+                    </div>
+                    <button type="submit" className="btn btn-primary" disabled={creatingReq}>
+                      {creatingReq ? "Publishing…" : "Publish request"}
+                    </button>
+                  </form>
+                </section>
+
+                <section className="panel" style={{ marginBottom: 0 }}>
+                  <h2>Launch an A/B video test</h2>
+                  <form onSubmit={handleCreateAb}>
+                    <div className="field">
+                      <label htmlFor="ab-title">Campaign name</label>
+                      <input
+                        id="ab-title"
+                        value={abTitle}
+                        onChange={(e) => setAbTitle(e.target.value)}
+                        placeholder="e.g. Hook A vs Hook B"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="ab-a">Variant A video</label>
+                      <select id="ab-a" value={abVideoA} onChange={(e) => setAbVideoA(e.target.value)}>
+                        <option value="">Choose video A…</option>
+                        {videos.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="ab-b">Variant B video</label>
+                      <select id="ab-b" value={abVideoB} onChange={(e) => setAbVideoB(e.target.value)}>
+                        <option value="">Choose video B…</option>
+                        {videos.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Test mode</label>
+                      <div className="radio-row">
+                        <label className="radio-option">
+                          <input
+                            type="radio"
+                            name="abMode"
+                            checked={abMode === "full"}
+                            onChange={() => setAbMode("full")}
+                          />
+                          Full cut
+                        </label>
+                        <label className="radio-option">
+                          <input
+                            type="radio"
+                            name="abMode"
+                            checked={abMode === "hook"}
+                            onChange={() => setAbMode("hook")}
+                          />
+                          Hook only ({abHookSec}s)
+                        </label>
+                      </div>
+                    </div>
+                    {abMode === "hook" ? (
+                      <div className="field">
+                        <label htmlFor="ab-hook-sec">Hook seconds</label>
+                        <input
+                          id="ab-hook-sec"
+                          type="number"
+                          min={3}
+                          max={120}
+                          value={abHookSec}
+                          onChange={(e) => setAbHookSec(Number(e.target.value))}
+                        />
+                      </div>
+                    ) : null}
+                    <div className="field">
+                      <label htmlFor="ab-target">Reviewers per variant</label>
+                      <input
+                        id="ab-target"
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={abTarget}
+                        onChange={(e) => setAbTarget(Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="ab-goals">Comparison brief</label>
+                      <textarea
+                        id="ab-goals"
+                        value={abGoals}
+                        onChange={(e) => setAbGoals(e.target.value)}
+                        placeholder="What are you testing between Cut A and Cut B?"
+                      />
+                    </div>
+                    <button type="submit" className="btn btn-primary" disabled={creatingAb}>
+                      {creatingAb ? "Launching…" : "Launch A/B test"}
+                    </button>
+                  </form>
+                </section>
+              </div>
+
+              {abCampaigns.length > 0 ? (
+                <section className="panel" style={{ marginBottom: 0 }}>
+                  <h2>My A/B campaigns ({abCampaigns.length})</h2>
+                  {abCampaigns.map((c) => (
+                    <div key={c.id} className="item-card">
+                      <div className="item-card__head">
+                        <div>
+                          <strong>{c.title}</strong>
+                          <p className="muted" style={{ margin: "0.2rem 0 0" }}>
+                            {(c.variants || []).map((v) => `${v.label}: ${v.video_title || v.video_id}`).join(" vs ")}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary"
+                          disabled={loadingAbId === c.id}
+                          onClick={() => loadAbInsight(c.id)}
+                        >
+                          {loadingAbId === c.id ? "Loading…" : "Compare results"}
+                        </button>
+                      </div>
+                      {abInsight?.campaign?.id === c.id ? (
+                        <div className="summary-grid">
+                          {(abInsight.variants || []).map((v) => {
+                            const isWinner = abInsight.suggestedWinner?.label === v.label;
+                            return (
+                              <div key={v.id} className="summary-box">
+                                <div className="item-card__head" style={{ marginBottom: 4 }}>
+                                  <strong>Variant {v.label}</strong>
+                                  {isWinner ? <span className="badge badge--ok">Leading</span> : null}
+                                </div>
+                                <p className="muted" style={{ margin: 0 }}>
+                                  Avg score: <strong>{v.avgComposite ?? "—"}</strong> / 5 · {v.reviewCount} reviews
+                                </p>
+                                <p className="muted" style={{ margin: "0.2rem 0 0" }}>
+                                  Keep watching: {v.keepWatching?.yes ?? 0} yes · {v.keepWatching?.maybe ?? 0} maybe ·{" "}
+                                  {v.keepWatching?.no ?? 0} no
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </section>
+              ) : null}
+
+              <section className="panel" style={{ marginBottom: 0 }}>
+                <h2>My review requests ({myRequests.length})</h2>
+                {myRequests.length === 0 ? (
+                  <p className="muted">No review requests yet. Publish one above.</p>
+                ) : (
+                  myRequests.map((r) => {
+                    const isExpanded = expandedRequestId === r.id;
+                    const draft = bountyDrafts[r.id] || { dollars: 25, pct: 20 };
+                    const isOpen = r.status === "open";
+                    return (
+                      <div key={r.id} className="item-card">
+                        <div className="item-card__head">
+                          <div>
+                            <strong>{r.video_title || r.video_id}</strong>{" "}
+                            <span className={isOpen ? "badge badge--ok" : "badge badge--muted"}>
+                              {r.status}
+                            </span>{" "}
+                            <span className="badge">
+                              {r.review_mode === "hook" ? `Hook ${r.hook_seconds}s` : "Full video"}
+                            </span>{" "}
+                            <span className="badge">
+                              {r.review_count ?? 0} / {r.reviewer_target ?? 10} reviews
+                            </span>
+                            {r.bounty_amount_cents ? (
+                              <>
+                                {" "}
+                                <span className="badge badge--warn">
+                                  Bounty ${(Number(r.bounty_amount_cents) / 100).toFixed(2)} ({r.bounty_status})
+                                </span>
+                              </>
+                            ) : null}
+                            {r.goals ? (
+                              <p className="muted" style={{ margin: "0.3rem 0 0" }}>
+                                {r.goals}
+                              </p>
+                            ) : null}
+                          </div>
+                          <div className="cta-row">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              onClick={() => toggleReviews(r.id)}
+                            >
+                              {isExpanded ? "Hide details" : "Reviews & Bounties"}
+                            </button>
+                            <Link
+                              href={`/review-requests/${encodeURIComponent(r.id)}`}
+                              className="btn btn-sm btn-secondary"
+                            >
+                              Public link
+                            </Link>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              disabled={busyAction === `status:${r.id}`}
+                              onClick={() => updateRequestStatus(r.id, isOpen ? "closed" : "open")}
+                            >
+                              {isOpen ? "Close" : "Reopen"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              disabled={busyAction === `delreq:${r.id}`}
+                              onClick={() => deleteRequest(r.id)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+
+                        {isExpanded ? (
+                          <div style={{ marginTop: "0.85rem", paddingTop: "0.85rem", borderTop: "1px dashed rgba(112,155,180,0.3)" }}>
+                            {/* Readiness + AI Summary + CSV */}
+                            <div className="cta-row" style={{ marginBottom: "0.75rem" }}>
+                              {readinessData ? (
+                                <span className="badge badge--ok">
+                                  Readiness:{" "}
+                                  {readinessData.score !== null ? `${readinessData.score}/100` : "Needs scored reviews"}{" "}
+                                  ({readinessData.label})
+                                </span>
+                              ) : null}
                               <button
                                 type="button"
-                                className="btn btn-secondary"
-                                style={{ fontSize: "0.85rem" }}
-                                onClick={() =>
-                                  setWatchingRequestId((prev) => (prev === r.id ? "" : r.id))
-                                }
+                                className="btn btn-sm btn-secondary"
+                                disabled={loadingInsight === `sum:${r.id}` || expandedReviews.length === 0}
+                                onClick={() => loadSummary(r.id)}
                               >
-                                {watchingRequestId === r.id ? "Hide player" : "Watch"}
+                                {loadingInsight === `sum:${r.id}` ? "Summarizing…" : "AI Summary"}
                               </button>
-                            ) : url ? (
-                              <a href={url} target="_blank" rel="noreferrer">
-                                Open
-                              </a>
-                            ) : (
-                              <span className="muted">—</span>
-                            )}
-                            {watchingRequestId === r.id ? (
-                              <PanoramaCreatorVideo
-                                compact
-                                panoramaVideoId={panoramaId}
-                                rmvVideoId={rmvVideoId || r.video_id}
-                              />
-                            ) : null}
-                          </td>
-                          <td style={{ maxWidth: 200 }}>{r.goals}</td>
-                          <td>
-                            {r.review_count ?? 0} / {r.reviewer_target ?? r.reviewerTarget}
-                          </td>
-                          <td>
-                            <div className="muted" style={{ fontSize: "0.8rem", marginBottom: 4 }}>
-                              Would you keep watching?
+                              {expandedReviews.length > 0 ? (
+                                <a
+                                  className="btn btn-sm btn-secondary"
+                                  href={`/api/review-requests/${encodeURIComponent(r.id)}/export/premiere`}
+                                >
+                                  Export Premiere CSV
+                                </a>
+                              ) : null}
                             </div>
-                            <select
-                              value={keepByReq[r.id] || "maybe"}
-                              onChange={(e) =>
-                                setKeepByReq((prev) => ({ ...prev, [r.id]: e.target.value }))
-                              }
-                              style={{ marginBottom: 8, maxWidth: 320 }}
-                            >
-                              <option value="yes">Yes</option>
-                              <option value="maybe">Maybe</option>
-                              <option value="no">No</option>
-                            </select>
-                            <div className="muted" style={{ fontSize: "0.8rem", marginBottom: 4 }}>
-                              Weighted scores (1–5)
-                            </div>
-                            <div style={{ display: "grid", gap: 6, maxWidth: 320 }}>
-                              {SCORE_KEYS.map((k) => (
-                                <label key={k} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                  <span style={{ flex: "0 0 7rem", fontSize: "0.85rem" }}>{SCORE_LABELS[k]}</span>
-                                  <input
-                                    type="range"
-                                    min={1}
-                                    max={5}
-                                    value={scoresByReq[r.id]?.[k] ?? 3}
-                                    onChange={(e) => setScoreForRequest(r.id, k, e.target.value)}
-                                  />
-                                  <span style={{ width: "1.25rem" }}>{scoresByReq[r.id]?.[k] ?? 3}</span>
-                                </label>
-                              ))}
-                            </div>
-                            <textarea
-                              style={{ minHeight: 72, width: "100%", maxWidth: 320, marginTop: 8 }}
-                              value={reviewBodies[r.id] || ""}
-                              onChange={(e) =>
-                                setReviewBodies((prev) => ({
-                                  ...prev,
-                                  [r.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="At least 10 characters…"
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-primary"
-                              style={{ marginTop: 6 }}
-                              disabled={submittingReviewId === r.id}
-                              onClick={() => submitReview(r.id)}
-                            >
-                              {submittingReviewId === r.id ? "Sending…" : "Submit review"}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              style={{ marginTop: 6, marginLeft: 6 }}
-                              onClick={() => reportOpenRequest(r.id)}
-                            >
-                              Report request
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
 
-          <PlatformPanel flash={flash} videos={videos} myRequests={myRequests} refreshLists={refreshLists} />
+                            {readinessData?.recommendation ? (
+                              <p className="muted" style={{ marginTop: 0 }}>
+                                {readinessData.recommendation}
+                              </p>
+                            ) : null}
+
+                            {summaryData?.requestId === r.id && summaryData.summary ? (
+                              <div className="summary-grid" style={{ marginBottom: "0.85rem" }}>
+                                <div className="summary-box">
+                                  <strong>Top strengths</strong>
+                                  {summaryData.summary.topStrengths?.length ? (
+                                    <ul>
+                                      {summaryData.summary.topStrengths.map((item, idx) => (
+                                        <li key={idx}>{item}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="muted">None highlighted yet.</p>
+                                  )}
+                                </div>
+                                <div className="summary-box">
+                                  <strong>Top issues</strong>
+                                  {summaryData.summary.topIssues?.length ? (
+                                    <ul>
+                                      {summaryData.summary.topIssues.map((item, idx) => (
+                                        <li key={idx}>{item}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="muted">No critical issues flagged.</p>
+                                  )}
+                                </div>
+                                <div className="summary-box">
+                                  <strong>Suggested edits</strong>
+                                  <ul>
+                                    {(summaryData.summary.suggestedEdits || []).map((item, idx) => (
+                                      <li key={idx}>{item}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              </div>
+                            ) : null}
+
+                            {/* Bounty & Solana Escrow */}
+                            <div className="summary-box" style={{ marginBottom: "0.85rem" }}>
+                              <strong>Solana reviewer bounty</strong>
+                              <div className="grid-2" style={{ marginTop: "0.45rem" }}>
+                                <div className="field" style={{ marginBottom: 0 }}>
+                                  <label htmlFor={`bty-usd-${r.id}`}>Bounty pool (USD)</label>
+                                  <input
+                                    id={`bty-usd-${r.id}`}
+                                    type="number"
+                                    min={1}
+                                    step={1}
+                                    value={draft.dollars}
+                                    onChange={(e) =>
+                                      setBountyDrafts((d) => ({
+                                        ...d,
+                                        [r.id]: { ...draft, dollars: Number(e.target.value) },
+                                      }))
+                                    }
+                                  />
+                                </div>
+                                <div className="field" style={{ marginBottom: 0 }}>
+                                  <label htmlFor={`bty-pct-${r.id}`}>Top reviewer % rewarded</label>
+                                  <input
+                                    id={`bty-pct-${r.id}`}
+                                    type="number"
+                                    min={1}
+                                    max={100}
+                                    value={draft.pct}
+                                    onChange={(e) =>
+                                      setBountyDrafts((d) => ({
+                                        ...d,
+                                        [r.id]: { ...draft, pct: Number(e.target.value) },
+                                      }))
+                                    }
+                                  />
+                                </div>
+                              </div>
+                              <div className="cta-row" style={{ marginTop: "0.55rem" }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-secondary"
+                                  disabled={busyAction === `bounty:${r.id}`}
+                                  onClick={() => postBounty(r.id)}
+                                >
+                                  {busyAction === `bounty:${r.id}` ? "Saving…" : "Set bounty"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  disabled={busyAction === `settle:${r.id}` || expandedReviews.length === 0}
+                                  onClick={() => settleRequestBounty(r.id)}
+                                >
+                                  {busyAction === `settle:${r.id}` ? "Settling…" : "Settle bounty to winners"}
+                                </button>
+                              </div>
+                              <SolanaFundButton
+                                requestId={r.id}
+                                refreshKey={bountyRefreshKey}
+                                onFunded={() => void refreshLists()}
+                                flash={flash}
+                              />
+                            </div>
+
+                            {/* Reviews list */}
+                            <h3 style={{ fontSize: "0.95rem" }}>
+                              Structured reviews ({expandedReviews.length})
+                            </h3>
+                            {expandedReviews.length === 0 ? (
+                              <p className="muted">No reviews submitted yet.</p>
+                            ) : (
+                              expandedReviews.map((rev) => (
+                                <div key={rev.id} className="item-card" style={{ background: "#fff" }}>
+                                  <div className="item-card__head">
+                                    <span className="muted">
+                                      <strong>{rev.reviewer_handle || "reviewer"}</strong>
+                                      {rev.keep_watching ? ` · Keep watching: ${rev.keep_watching}` : ""}
+                                    </span>
+                                    <span className="muted">
+                                      {rev.created_at ? new Date(rev.created_at).toLocaleDateString() : ""}
+                                    </span>
+                                  </div>
+                                  {rev.scores ? (
+                                    <div className="score-pills">
+                                      {SCORE_DIMS.map((d) =>
+                                        rev.scores[d.key] ? (
+                                          <span key={d.key} className="badge">
+                                            {d.key}: {rev.scores[d.key]}/5
+                                          </span>
+                                        ) : null,
+                                      )}
+                                    </div>
+                                  ) : null}
+                                  <p style={{ margin: "0.35rem 0 0", whiteSpace: "pre-wrap" }}>{rev.body}</p>
+                                </div>
+                              ))
+                            )}
+
+                            <details style={{ marginTop: "0.75rem" }}>
+                              <summary>Comment Protocol discussion thread</summary>
+                              <div style={{ marginTop: "0.5rem" }}>
+                                <ProtocolThread
+                                  requestId={r.id}
+                                  reviews={expandedReviews}
+                                  allowInteract
+                                  onProofSynced={() => void toggleReviews(r.id)}
+                                />
+                              </div>
+                            </details>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </section>
+            </div>
+          ) : null}
+
+          {/* TAB 3: REVIEW QUEUE */}
+          {activeTab === "queue" ? (
+            <section className="panel" style={{ marginBottom: 0 }}>
+              <h2>Open review queue</h2>
+              <p className="muted">
+                Watch creator cuts and leave structured scores + honest notes to build credibility and earn bounties.
+              </p>
+              {openRequests.length === 0 ? (
+                <p className="muted">No open review requests from other creators right now.</p>
+              ) : (
+                openRequests.map((r) => {
+                  const watching = watchingRequestId === r.id;
+                  const panId = pickPanoramaPlaybackId(r);
+                  const rmvVidId = pickRmvVideoIdForPlayback(r);
+                  const blobUrl = r.video_blob_url || r.videoBlobUrl || "";
+                  const scores = { ...DEFAULT_SCORES, ...(scoreDrafts[r.id] || {}) };
+                  const keep = keepDrafts[r.id] || "maybe";
+                  const alreadyReviewed = Boolean(r.already_reviewed);
+
+                  return (
+                    <div key={r.id} className="item-card">
+                      <div className="item-card__head">
+                        <div>
+                          <strong>{r.video_title || r.video_id}</strong>{" "}
+                          <span className="badge">
+                            {r.review_mode === "hook" ? `Hook clip (${r.hook_seconds}s)` : "Full video"}
+                          </span>{" "}
+                          <span className="badge">
+                            {r.review_count ?? 0} / {r.reviewer_target ?? 10} reviews
+                          </span>
+                          {r.bounty_amount_cents ? (
+                            <>
+                              {" "}
+                              <span className="badge badge--warn">
+                                Bounty ${(Number(r.bounty_amount_cents) / 100).toFixed(2)}
+                              </span>
+                            </>
+                          ) : null}
+                          {alreadyReviewed ? (
+                            <>
+                              {" "}
+                              <span className="badge badge--ok">Reviewed</span>
+                            </>
+                          ) : null}
+                          {r.goals ? (
+                            <p className="muted" style={{ margin: "0.3rem 0 0" }}>
+                              Goals: {r.goals}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="cta-row">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => setWatchingRequestId(watching ? "" : r.id)}
+                          >
+                            {watching ? "Hide video" : "Watch video"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary"
+                            onClick={() =>
+                              setReportTarget({
+                                targetType: "review_request",
+                                targetId: r.id,
+                                label: r.video_title || r.id,
+                              })
+                            }
+                          >
+                            Report
+                          </button>
+                        </div>
+                      </div>
+
+                      {watching ? (
+                        <PanoramaCreatorVideo
+                          compact
+                          panoramaVideoId={panId}
+                          rmvVideoId={rmvVidId}
+                          fallbackBlobUrl={blobUrl}
+                          title={r.video_title || "Video"}
+                          reviewMode={r.review_mode || "full"}
+                          hookSeconds={r.hook_seconds || 10}
+                        />
+                      ) : null}
+
+                      {!alreadyReviewed ? (
+                        <div style={{ marginTop: "0.75rem" }}>
+                          <div className="slider-grid">
+                            {SCORE_DIMS.map((d) => (
+                              <div key={d.key} className="field" style={{ marginBottom: 0 }}>
+                                <label htmlFor={`sc-${r.id}-${d.key}`}>
+                                  {d.label}: <strong>{scores[d.key]}/5</strong>
+                                </label>
+                                <input
+                                  id={`sc-${r.id}-${d.key}`}
+                                  type="range"
+                                  min={1}
+                                  max={5}
+                                  value={scores[d.key]}
+                                  onChange={(e) =>
+                                    setScoreDrafts((prev) => ({
+                                      ...prev,
+                                      [r.id]: { ...scores, [d.key]: Number(e.target.value) },
+                                    }))
+                                  }
+                                />
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="field" style={{ maxWidth: 260 }}>
+                            <label htmlFor={`kw-${r.id}`}>Would you keep watching?</label>
+                            <select
+                              id={`kw-${r.id}`}
+                              value={keep}
+                              onChange={(e) =>
+                                setKeepDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                              }
+                            >
+                              <option value="yes">Yes — hooked</option>
+                              <option value="maybe">Maybe — needs tightening</option>
+                              <option value="no">No — I would drop off</option>
+                            </select>
+                          </div>
+
+                          <div className="field">
+                            <label htmlFor={`body-${r.id}`}>Detailed feedback</label>
+                            <textarea
+                              id={`body-${r.id}`}
+                              rows={3}
+                              value={reviewDrafts[r.id] || ""}
+                              onChange={(e) =>
+                                setReviewDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                              }
+                              placeholder="What grabbed your attention, where did pacing drag, and what single edit would improve this cut most?"
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={submittingReviewId === r.id}
+                            onClick={() => submitReview(r.id)}
+                          >
+                            {submittingReviewId === r.id ? "Submitting…" : "Submit review"}
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+            </section>
+          ) : null}
+
+          {/* TAB 4: THUMBNAIL TESTS */}
+          {activeTab === "thumbnails" ? <ThumbnailTestsPanel flash={flash} /> : null}
+
+          {/* TAB 5: PAYOUTS & PROFILE */}
+          {activeTab === "payouts" ? (
+            <PlatformPanel
+              reviewerProfile={reviewerProfile}
+              onRefresh={refreshLists}
+              flash={flash}
+            />
+          ) : null}
         </>
+      )}
+
+      {/* Accessible Report Modal */}
+      {reportTarget ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="report-modal-title"
+        >
+          <div className="modal-card">
+            <h2 id="report-modal-title">Report content</h2>
+            <p className="muted">Flagging: {reportTarget.label}</p>
+            <form onSubmit={handleSubmitReport}>
+              <div className="field">
+                <label htmlFor="report-reason">Reason</label>
+                <textarea
+                  id="report-reason"
+                  rows={3}
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value)}
+                  placeholder="Describe the policy issue (spam, copyright, unsafe content, etc.)…"
+                />
+              </div>
+              <div className="cta-row">
+                <button type="submit" className="btn btn-danger" disabled={submittingReport}>
+                  {submittingReport ? "Submitting…" : "Submit report"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setReportTarget(null);
+                    setReportReason("");
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       ) : null}
     </div>
   );

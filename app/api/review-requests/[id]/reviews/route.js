@@ -1,33 +1,44 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
-import { submitReview, listReviewsForRequest, SCORE_DIMS } from "@/lib/db/repositories";
+import {
+  submitReview,
+  listReviewsForRequest,
+  linkReviewProtocolComment,
+  SCORE_DIMS,
+} from "@/lib/db/repositories";
 import { insertFeedbackProof, dispatchReviewCompletedForRequest } from "@/lib/db/platformRepositories";
 import { buildFeedbackProofPayload, hashFeedbackProof } from "@/lib/rmv/proof";
 import { checkRateLimit } from "@/lib/security/rateLimit";
+import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 
 const scoresSchema = z.object(
   Object.fromEntries(SCORE_DIMS.map((d) => [d, z.number().int().min(1).max(5)])),
 );
 
 const postSchema = z.object({
-  body: z.string().min(10).max(12000),
+  body: z.string().trim().min(10, "Review must be at least 10 characters").max(12000),
   scores: scoresSchema.optional(),
   keepWatching: z.enum(["yes", "maybe", "no"]).optional().default("maybe"),
-  protocolCommentId: z.string().optional().default(""),
-  protocolCid: z.string().optional().default(""),
+  protocolCommentId: z.string().max(200).optional().default(""),
+  protocolCid: z.string().max(200).optional().default(""),
+});
+
+const patchSchema = z.object({
+  reviewId: z.string().min(1).max(100),
+  protocolCommentId: z.string().min(1).max(200),
+  protocolCid: z.string().max(200).optional().default(""),
 });
 
 export async function GET(req, context) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_rev_get:${ip}`, 120, 60_000)) {
-    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
-  const { id } = await context.params;
   const session = await getSession();
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  if (!checkRateLimit(rateLimitKey(req, "rmv_rev_get", session.userId), 120, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+  const { id } = await context.params;
   const rows = await listReviewsForRequest(id, session.userId);
   if (rows === null) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -36,16 +47,18 @@ export async function GET(req, context) {
 }
 
 export async function POST(req, context) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_rev_post:${ip}`, 80, 60_000)) {
-    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
-  const { id } = await context.params;
   const session = await getSession();
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const parsed = postSchema.parse(await req.json());
+  if (!checkRateLimit(rateLimitKey(req, "rmv_rev_post", session.userId), 60, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+  const { id } = await context.params;
+  const bodyParsed = await parseJsonBody(req, postSchema);
+  if (!bodyParsed.ok) return bodyParsed.response;
+  const parsed = bodyParsed.data;
+
   const result = await submitReview({
     requestId: id,
     reviewerUserId: session.userId,
@@ -59,14 +72,13 @@ export async function POST(req, context) {
     return NextResponse.json({ error: result.error }, { status: 400 });
   }
   if (result.reviewId) {
-    const createdAt = new Date().toISOString();
     const proofPayload = buildFeedbackProofPayload({
       reviewId: result.reviewId,
       reviewerUserId: session.userId,
       body: parsed.body,
-      scores: parsed.scores,
-      keepWatching: parsed.keepWatching,
-      createdAt,
+      scores: result.scores,
+      keepWatching: result.keepWatching,
+      createdAt: result.createdAt,
     });
     const contentHash = hashFeedbackProof(proofPayload);
     await insertFeedbackProof({
@@ -79,5 +91,31 @@ export async function POST(req, context) {
       reviewCount: result.reviewCount,
     });
   }
-  return NextResponse.json({ ok: true, reviewCount: result.reviewCount, reviewId: result.reviewId });
+  return NextResponse.json(
+    { ok: true, reviewCount: result.reviewCount, reviewId: result.reviewId },
+    { status: 201 },
+  );
+}
+
+/** Link a Comment Protocol comment ID to a just-saved review (prevents orphaned protocol comments). */
+export async function PATCH(req) {
+  const session = await getSession();
+  if (!session?.userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!checkRateLimit(rateLimitKey(req, "rmv_rev_patch", session.userId), 60, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+  const bodyParsed = await parseJsonBody(req, patchSchema);
+  if (!bodyParsed.ok) return bodyParsed.response;
+  const { reviewId, protocolCommentId, protocolCid } = bodyParsed.data;
+
+  const linked = await linkReviewProtocolComment(reviewId, session.userId, {
+    protocolCommentId,
+    protocolCid,
+  });
+  if (!linked) {
+    return NextResponse.json({ error: "Review not found" }, { status: 404 });
+  }
+  return NextResponse.json({ ok: true });
 }
