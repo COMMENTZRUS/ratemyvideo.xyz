@@ -96,6 +96,7 @@ function DashboardInner() {
   const [description, setDescription] = useState("");
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
   const [previewVideoId, setPreviewVideoId] = useState("");
 
   // Request creation form
@@ -131,9 +132,12 @@ function DashboardInner() {
 
   // Review queue state
   const [watchingRequestId, setWatchingRequestId] = useState("");
+  const [watchSeconds, setWatchSeconds] = useState(0);
   const [reviewDrafts, setReviewDrafts] = useState({});
   const [scoreDrafts, setScoreDrafts] = useState({});
   const [keepDrafts, setKeepDrafts] = useState({});
+  const [tsNoteDrafts, setTsNoteDrafts] = useState({});
+  const [tsListDrafts, setTsListDrafts] = useState({});
   const [submittingReviewId, setSubmittingReviewId] = useState("");
 
   // Report modal state (replaces window.prompt)
@@ -341,12 +345,19 @@ function DashboardInner() {
 
       let blobUrl = "";
       if (signJson.provider === "vercel-blob" && signJson.clientToken) {
+        setUploadPct(1);
         flash("ok", "Uploading video file…");
         const uploaded = await put(signJson.storageKey, file, {
           access: "public",
           token: signJson.clientToken,
+          onUploadProgress: (evt) => {
+            if (evt?.percentage != null) {
+              setUploadPct(Math.min(100, Math.round(evt.percentage)));
+            }
+          },
         });
         blobUrl = uploaded.url;
+        setUploadPct(100);
       } else {
         throw new Error(signJson.note || "Video storage is not configured in this environment.");
       }
@@ -383,6 +394,7 @@ function DashboardInner() {
       flash("error", err?.message || "Upload failed");
     } finally {
       setUploading(false);
+      setUploadPct(0);
     }
   }
 
@@ -656,6 +668,7 @@ function DashboardInner() {
     }
     const scores = { ...DEFAULT_SCORES, ...(scoreDrafts[requestId] || {}) };
     const keepWatching = keepDrafts[requestId] || "maybe";
+    const timestamps = tsListDrafts[requestId] || [];
 
     setSubmittingReviewId(requestId);
     flash("", "");
@@ -665,7 +678,7 @@ function DashboardInner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ body, scores, keepWatching }),
+        body: JSON.stringify({ body, scores, keepWatching, timestamps }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -716,6 +729,8 @@ function DashboardInner() {
       }
 
       setReviewDrafts((d) => ({ ...d, [requestId]: "" }));
+      setTsListDrafts((d) => ({ ...d, [requestId]: [] }));
+      setTsNoteDrafts((d) => ({ ...d, [requestId]: "" }));
       setWatchingRequestId("");
       await refreshLists();
       flash(
@@ -872,8 +887,37 @@ function DashboardInner() {
                     />
                   </div>
                   <button type="submit" className="btn btn-primary" disabled={uploading}>
-                    {uploading ? "Uploading…" : "Upload video"}
+                    {uploading
+                      ? uploadPct > 0
+                        ? `Uploading (${uploadPct}%)…`
+                        : "Uploading…"
+                      : "Upload video"}
                   </button>
+                  {uploading && uploadPct > 0 ? (
+                    <div
+                      role="progressbar"
+                      aria-valuenow={uploadPct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      style={{
+                        marginTop: "0.5rem",
+                        height: 8,
+                        borderRadius: 999,
+                        background: "rgba(112, 155, 180, 0.25)",
+                        overflow: "hidden",
+                        maxWidth: 320,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${uploadPct}%`,
+                          height: "100%",
+                          background: "#1b6d96",
+                          transition: "width 0.15s ease",
+                        }}
+                      />
+                    </div>
+                  ) : null}
                 </form>
               </section>
 
@@ -1437,6 +1481,19 @@ function DashboardInner() {
                                     </div>
                                   ) : null}
                                   <p style={{ margin: "0.35rem 0 0", whiteSpace: "pre-wrap" }}>{rev.body}</p>
+                                  {Array.isArray(rev.timestamps) && rev.timestamps.length > 0 ? (
+                                    <div className="score-pills" style={{ marginTop: "0.45rem" }}>
+                                      {rev.timestamps.map((t, ti) => {
+                                        const mm = Math.floor((t.seconds || 0) / 60);
+                                        const ss = String((t.seconds || 0) % 60).padStart(2, "0");
+                                        return (
+                                          <span key={ti} className="badge badge--warn">
+                                            {mm}:{ss} — {t.note}
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : null}
                                 </div>
                               ))
                             )}
@@ -1537,15 +1594,80 @@ function DashboardInner() {
                       </div>
 
                       {watching ? (
-                        <PanoramaCreatorVideo
-                          compact
-                          panoramaVideoId={panId}
-                          rmvVideoId={rmvVidId}
-                          fallbackBlobUrl={blobUrl}
-                          title={r.video_title || "Video"}
-                          reviewMode={r.review_mode || "full"}
-                          hookSeconds={r.hook_seconds || 10}
-                        />
+                        <>
+                          <PanoramaCreatorVideo
+                            compact
+                            panoramaVideoId={panId}
+                            rmvVideoId={rmvVidId}
+                            fallbackBlobUrl={blobUrl}
+                            title={r.video_title || "Video"}
+                            reviewMode={r.review_mode || "full"}
+                            hookSeconds={r.hook_seconds || 10}
+                            onTimeChange={(sec) => setWatchSeconds(sec)}
+                          />
+                          {!alreadyReviewed ? (
+                            <div className="cta-row" style={{ marginBottom: "0.65rem" }}>
+                              <input
+                                aria-label="Timestamp note"
+                                value={tsNoteDrafts[r.id] || ""}
+                                onChange={(e) =>
+                                  setTsNoteDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                                }
+                                placeholder={`Add note at ${Math.floor(watchSeconds / 60)}:${String(watchSeconds % 60).padStart(2, "0")}…`}
+                                style={{
+                                  flex: "1 1 200px",
+                                  borderRadius: "0.75rem",
+                                  border: "1px solid rgba(102,148,174,0.34)",
+                                  padding: "0.45rem 0.65rem",
+                                  fontFamily: "inherit",
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-secondary"
+                                onClick={() => {
+                                  const note = String(tsNoteDrafts[r.id] || "").trim();
+                                  if (!note) return;
+                                  setTsListDrafts((prev) => ({
+                                    ...prev,
+                                    [r.id]: [...(prev[r.id] || []), { seconds: watchSeconds, note }],
+                                  }));
+                                  setTsNoteDrafts((prev) => ({ ...prev, [r.id]: "" }));
+                                }}
+                              >
+                                + Tag {Math.floor(watchSeconds / 60)}:{String(watchSeconds % 60).padStart(2, "0")}
+                              </button>
+                            </div>
+                          ) : null}
+                          {(tsListDrafts[r.id] || []).length > 0 ? (
+                            <div className="score-pills" style={{ marginBottom: "0.65rem" }}>
+                              {(tsListDrafts[r.id] || []).map((t, idx) => (
+                                <span key={idx} className="badge badge--warn">
+                                  {Math.floor(t.seconds / 60)}:{String(t.seconds % 60).padStart(2, "0")} — {t.note}{" "}
+                                  <button
+                                    type="button"
+                                    aria-label="Remove timestamp"
+                                    style={{
+                                      border: 0,
+                                      background: "transparent",
+                                      cursor: "pointer",
+                                      padding: "0 0 0 4px",
+                                      fontWeight: 700,
+                                    }}
+                                    onClick={() =>
+                                      setTsListDrafts((prev) => ({
+                                        ...prev,
+                                        [r.id]: (prev[r.id] || []).filter((_, i) => i !== idx),
+                                      }))
+                                    }
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                        </>
                       ) : null}
 
                       {!alreadyReviewed ? (

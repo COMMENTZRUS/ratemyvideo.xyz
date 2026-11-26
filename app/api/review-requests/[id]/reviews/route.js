@@ -16,10 +16,16 @@ const scoresSchema = z.object(
   Object.fromEntries(SCORE_DIMS.map((d) => [d, z.number().int().min(1).max(5)])),
 );
 
+const timestampSchema = z.object({
+  seconds: z.coerce.number().min(0).max(86_400),
+  note: z.string().trim().min(1).max(400),
+});
+
 const postSchema = z.object({
   body: z.string().trim().min(10, "Review must be at least 10 characters").max(12000),
   scores: scoresSchema.optional(),
   keepWatching: z.enum(["yes", "maybe", "no"]).optional().default("maybe"),
+  timestamps: z.array(timestampSchema).max(30).optional().default([]),
   protocolCommentId: z.string().max(200).optional().default(""),
   protocolCid: z.string().max(200).optional().default(""),
 });
@@ -65,6 +71,7 @@ export async function POST(req, context) {
     body: parsed.body,
     scores: parsed.scores,
     keepWatching: parsed.keepWatching,
+    timestamps: parsed.timestamps,
     protocolCommentId: parsed.protocolCommentId,
     protocolCid: parsed.protocolCid,
   });

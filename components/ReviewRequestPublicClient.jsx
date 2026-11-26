@@ -12,6 +12,7 @@ export function ReviewRequestPublicClient({ requestId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [seekSec, setSeekSec] = useState(null);
 
   const load = useCallback(
     async (signal) => {
@@ -113,6 +114,7 @@ export function ReviewRequestPublicClient({ requestId }) {
             title={req.title || "Video"}
             reviewMode={req.reviewMode || "full"}
             hookSeconds={req.hookSeconds || 10}
+            seekToSeconds={seekSec}
           />
         ) : null}
       </section>
@@ -145,6 +147,24 @@ export function ReviewRequestPublicClient({ requestId }) {
                 </div>
               ) : null}
               <p style={{ margin: "0.35rem 0 0", whiteSpace: "pre-wrap" }}>{r.body}</p>
+              {Array.isArray(r.timestamps) && r.timestamps.length > 0 ? (
+                <div className="score-pills" style={{ marginTop: "0.45rem" }}>
+                  {r.timestamps.map((t, ti) => {
+                    const mm = Math.floor((t.seconds || 0) / 60);
+                    const ss = String((t.seconds || 0) % 60).padStart(2, "0");
+                    return (
+                      <button
+                        key={ti}
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        onClick={() => setSeekSec(Number(t.seconds || 0))}
+                      >
+                        ▶ {mm}:{ss} — {t.note}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
           ))
         )}

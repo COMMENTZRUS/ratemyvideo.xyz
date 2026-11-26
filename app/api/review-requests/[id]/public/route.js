@@ -65,6 +65,7 @@ export async function GET(req, context) {
       reviewerHandle: r.reviewer_handle || "reviewer",
       body: r.body,
       scores: r.scores,
+      timestamps: Array.isArray(r.timestamps) ? r.timestamps : [],
       keepWatching: r.keep_watching || r.keepWatching,
       protocolCommentId: r.protocol_comment_id || r.protocolCommentId || "",
       protocolCid: r.protocol_cid || r.protocolCid || "",

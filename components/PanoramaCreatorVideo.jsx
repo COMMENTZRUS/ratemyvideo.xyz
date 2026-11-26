@@ -54,6 +54,8 @@ export default function PanoramaCreatorVideo({
   publisherId = getPanoramaPublisherId(),
   placementId = getPanoramaPlacementId(),
   compact = false,
+  onTimeChange = null,
+  seekToSeconds = null,
 }) {
   const videoRef = useRef(null);
   const adElapsedRef = useRef(0);
@@ -237,6 +239,9 @@ export default function PanoramaCreatorVideo({
   const onContentTime = useCallback(() => {
     const v = videoRef.current;
     if (!v || phase !== "content" || !manifest) return;
+    if (typeof onTimeChange === "function") {
+      onTimeChange(Math.floor(v.currentTime || 0));
+    }
 
     // Enforce hook-only review window
     if (isHookMode && v.currentTime >= hookLimit) {
@@ -259,7 +264,17 @@ export default function PanoramaCreatorVideo({
         break;
       }
     }
-  }, [phase, manifest, isHookMode, hookLimit, slotsByType.midroll, adPolicy.defaultMidrollAtPercent, startAd]);
+  }, [phase, manifest, onTimeChange, isHookMode, hookLimit, slotsByType.midroll, adPolicy.defaultMidrollAtPercent, startAd]);
+
+  useEffect(() => {
+    if (seekToSeconds == null || phase === "ad") return;
+    const v = videoRef.current;
+    if (!v) return;
+    const sec = Math.max(0, Number(seekToSeconds) || 0);
+    if (phase === "done") setPhase("content");
+    v.currentTime = isHookMode ? Math.min(sec, hookLimit) : sec;
+    void v.play().catch(() => undefined);
+  }, [seekToSeconds, phase, isHookMode, hookLimit]);
 
   const onVideoEnded = useCallback(() => {
     if (phase === "ad") {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { signSessionToken, verifySessionToken } from "../lib/auth/sessionToken.js";
 import { getClaimSubject } from "../lib/auth/privy.js";
-import { checkRateLimit, resetRateLimitsForTests } from "../lib/security/rateLimit.js";
+import { checkRateLimit, checkRateLimitAsync, resetRateLimitsForTests } from "../lib/security/rateLimit.js";
 import {
   isSafeHttpUrl,
   isSafeVideoBlobUrl,
@@ -12,15 +12,22 @@ import {
 import { buildFeedbackProofPayload, hashFeedbackProof } from "../lib/rmv/proof.js";
 import { computeVideoReadiness } from "../lib/rmv/readiness.js";
 import { buildEditSuggestions } from "../lib/rmv/editSuggestions.js";
-import { buildPremiereCsvMarkers } from "../lib/rmv/premiereMarkers.js";
+import { buildPremiereCsvMarkers, secondsToSmpte } from "../lib/rmv/premiereMarkers.js";
 import { hookClipUrl } from "../lib/rmv/hookClip.js";
 import { summarizeReviewSet } from "../lib/rmv/summarize.js";
 import { distributeEscrowCents, scoreReview } from "../lib/rmv/bountyScoring.js";
 import { schemaSql } from "../lib/db/schema.js";
-import { reviewRequestThreadTarget } from "../lib/commentProtocol/target.js";
+import { normalizeUrlTarget, reviewRequestThreadTarget } from "../lib/commentProtocol/target.js";
 import { flattenProtocolRoots } from "../lib/commentProtocol/constants.js";
 import { resolvePanoramaAssetUrl } from "../lib/panoramaMarket.js";
 import { centsToLamports, getPublicSolanaRpcUrl } from "../lib/solana/config.js";
+import {
+  buildSetSharesTypedData,
+  decodeUint256Hex,
+  encodeAvailableAllotmentCall,
+  encodeWithdrawAllCall,
+  isValidEvmAddress,
+} from "../lib/revenue/splitter.js";
 
 describe("Auth & Session hardening", () => {
   it("signs, verifies, and rejects tampered or expired tokens", () => {
@@ -188,10 +195,73 @@ describe("RMV helpers & sanitization", () => {
     assert.deepEqual(flat[0].replies, []);
   });
 
-  it("enforces rate limits cleanly", () => {
+  it("enforces rate limits cleanly (sync and async fallback)", async () => {
     resetRateLimitsForTests();
     assert.equal(checkRateLimit("test_key", 2, 60_000), true);
     assert.equal(checkRateLimit("test_key", 2, 60_000), true);
     assert.equal(checkRateLimit("test_key", 2, 60_000), false);
+    assert.equal(await checkRateLimitAsync("async_key", 1, 60_000), true);
+    assert.equal(await checkRateLimitAsync("async_key", 1, 60_000), false);
+  });
+
+  it("emits real SMPTE timecodes for timestamped Premiere markers", () => {
+    assert.equal(secondsToSmpte(0), "00:00:00:00");
+    assert.equal(secondsToSmpte(75), "00:01:15:00");
+    const csv = buildPremiereCsvMarkers({
+      videoTitle: "Cut A",
+      reviews: [
+        {
+          body: "Strong hook overall",
+          timestamps: [{ seconds: 12, note: "Tighten transition here" }],
+        },
+      ],
+    });
+    assert.ok(csv.includes("00:00:12:00"), `Expected SMPTE 00:00:12:00 in:\n${csv}`);
+    assert.ok(csv.includes("Tighten transition here"));
+  });
+
+  it("strips embedded URL credentials and rejects newlines in Comment Protocol targets", () => {
+    const clean = normalizeUrlTarget("https://user:pass@ratemyvideo.xyz/review-requests/abc?utm_source=x");
+    assert.equal(clean, "https://ratemyvideo.xyz/review-requests/abc");
+    assert.throws(() => normalizeUrlTarget("https://ratemyvideo.xyz/a\nb"));
+    assert.throws(() => normalizeUrlTarget("javascript:alert(1)"));
+  });
+});
+
+describe("StreamyAdminSplitter Base/USDC parity", () => {
+  const wallet = "0x1111111111111111111111111111111111111111";
+  const usdc = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+  const splitter = "0x2222222222222222222222222222222222222222";
+
+  it("validates EVM addresses and rejects zero address", () => {
+    assert.equal(isValidEvmAddress(wallet), true);
+    assert.equal(isValidEvmAddress("0x0000000000000000000000000000000000000000"), false);
+    assert.equal(isValidEvmAddress("not-an-address"), false);
+  });
+
+  it("encodes availableAllotment & withdrawAll calldata and decodes uint256", () => {
+    const call = encodeAvailableAllotmentCall(wallet, usdc);
+    assert.ok(call.startsWith("0xaf8380b0"));
+    assert.equal(call.length, 10 + 64 + 64);
+
+    const wd = encodeWithdrawAllCall(wallet, usdc);
+    assert.ok(wd.startsWith("0x09cae2c8"));
+    assert.equal(decodeUint256Hex("0x0f4240"), 1_000_000n);
+  });
+
+  it("builds EIP-712 SetSharesMulti typed data in canonical (updates, nonce, deadline) order", () => {
+    const td = buildSetSharesTypedData({
+      chainId: 84532,
+      splitterAddress: splitter,
+      updates: [{ shareholder: wallet, shares: 80 }],
+      nonce: 3,
+      deadline: 1900000000,
+    });
+    assert.equal(td.primaryType, "SetSharesMulti");
+    assert.deepEqual(
+      td.types.SetSharesMulti.map((f) => f.name),
+      ["updates", "nonce", "deadline"],
+    );
+    assert.equal(td.message.updates[0].shares, "80");
   });
 });
