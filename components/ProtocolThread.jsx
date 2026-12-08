@@ -38,6 +38,31 @@ function CommentNode({
       ? `${node.authorWallet.slice(0, 6)}…${node.authorWallet.slice(-4)}`
       : "anonymous");
 
+  const nodeCommitTx =
+    typeof node.commitTxSignature === "string" ? node.commitTxSignature.trim() : "";
+  const linkedCommitTx = String(
+    linked?.solanaCommitTx || linked?.solana_commit_tx || "",
+  ).trim();
+  const commitTx = nodeCommitTx || linkedCommitTx;
+  const verifiedOnChain = Boolean(node.verifiedOnChain || commitTx);
+  const commitmentStatus = String(
+    node.commitmentStatus ||
+      linked?.commitmentStatus ||
+      linked?.commitment_status ||
+      (commitTx ? "committed" : verifiedOnChain ? "verified" : ""),
+  ).trim();
+  const ipfsCid = String(
+    node.cid || linked?.protocolCid || linked?.protocol_cid || "",
+  ).trim();
+
+  // Comment Protocol Merkle batch anchors (node.commitTxSignature) are committed on Solana mainnet.
+  const solscanHref = commitTx
+    ? `https://solscan.io/tx/${encodeURIComponent(commitTx)}${nodeCommitTx ? "" : explorerClusterQuery()}`
+    : "";
+  const proofHref = node.id
+    ? `/api/comment-protocol/api/v1/comment/${encodeURIComponent(node.id)}/proof`
+    : "";
+
   return (
     <li
       style={{
@@ -49,24 +74,56 @@ function CommentNode({
         border: "1px solid rgba(112,155,180,0.2)",
       }}
     >
-      <div className="muted" style={{ marginBottom: 4 }}>
+      <div
+        className="muted"
+        style={{
+          marginBottom: 4,
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 6,
+        }}
+      >
         <strong>{authorLabel}</strong>
-        {typeof node.score === "number" ? ` · ${node.score} pts` : ""}
-        {linked?.commitmentStatus ? ` · on-chain: ${linked.commitmentStatus}` : ""}
-      </div>
-      <div style={{ whiteSpace: "pre-wrap" }}>{node.body}</div>
-      {linked?.solanaCommitTx ? (
-        <div className="muted" style={{ fontSize: "0.8rem", marginTop: 4 }}>
-          Solana tx:{" "}
+        {typeof node.score === "number" ? <span>· {node.score} pts</span> : null}
+        {commitmentStatus ? <span>· on-chain: {commitmentStatus}</span> : null}
+        {commitTx ? (
           <a
-            href={`https://explorer.solana.com/tx/${encodeURIComponent(linked.solanaCommitTx)}${explorerClusterQuery()}`}
+            href={solscanHref}
             target="_blank"
             rel="noopener noreferrer"
+            className="badge badge--ok"
+            title={`Verified on Solana (${commitTx})`}
+            style={{ textDecoration: "none", fontSize: "0.75rem" }}
           >
-            {linked.solanaCommitTx.slice(0, 12)}…
+            ✓ Solana ({commitTx.slice(0, 8)}…)
           </a>
-        </div>
-      ) : null}
+        ) : verifiedOnChain && proofHref ? (
+          <a
+            href={proofHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="badge badge--ok"
+            title="View Comment Protocol Merkle inclusion proof"
+            style={{ textDecoration: "none", fontSize: "0.75rem" }}
+          >
+            ✓ On-chain proof
+          </a>
+        ) : null}
+        {ipfsCid ? (
+          <a
+            href={`https://ipfs.io/ipfs/${encodeURIComponent(ipfsCid)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="badge"
+            title={`Pinned on IPFS (${ipfsCid})`}
+            style={{ textDecoration: "none", fontSize: "0.75rem" }}
+          >
+            ✓ IPFS
+          </a>
+        ) : null}
+      </div>
+      <div style={{ whiteSpace: "pre-wrap" }}>{node.body}</div>
       {canInteract ? (
         <div style={{ marginTop: 6, display: "flex", gap: 6, flexWrap: "wrap" }}>
           <button
