@@ -109,6 +109,21 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
       const conn = new Connection(escrow.rpcUrl, "confirmed");
       const fromPubkey = new PublicKey(wallet.address);
       const toPubkey = new PublicKey(escrow.treasuryAddress);
+
+      const feeBufferLamports = 10_000;
+      const requiredLamports = Number(escrow.lamports || 0) + feeBufferLamports;
+      const senderBalance = await conn.getBalance(fromPubkey, "confirmed");
+      if (senderBalance < requiredLamports) {
+        const network = escrow.network || "devnet";
+        const hint =
+          network === "devnet"
+            ? " Request devnet SOL from https://faucet.solana.com first."
+            : " Top up your Solana wallet before funding escrow.";
+        throw new Error(
+          `Insufficient SOL on ${network}: wallet has ${formatSol(senderBalance)}, need at least ${formatSol(requiredLamports)} (escrow + fee buffer).${hint}`,
+        );
+      }
+
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
 
       const tx = new Transaction({

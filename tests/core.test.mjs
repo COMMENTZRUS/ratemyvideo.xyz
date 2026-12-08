@@ -22,12 +22,17 @@ import { flattenProtocolRoots } from "../lib/commentProtocol/constants.js";
 import { resolvePanoramaAssetUrl } from "../lib/panoramaMarket.js";
 import { centsToLamports, getPublicSolanaRpcUrl } from "../lib/solana/config.js";
 import {
+  EVM_CHAIN_CONFIG,
+  SOLANA_NETWORK_CONFIG,
   buildSetSharesTypedData,
   decodeUint256Hex,
   encodeAvailableAllotmentCall,
   encodeWithdrawAllCall,
+  isValidAddressForFamily,
   isValidEvmAddress,
+  isValidSolanaAddress,
 } from "../lib/revenue/splitter.js";
+import { extractProofCommitment } from "../lib/onchain/reviewAttestation.js";
 
 describe("Auth & Session hardening", () => {
   it("signs, verifies, and rejects tampered or expired tokens", () => {
@@ -63,6 +68,10 @@ describe("Database schema DDL order", () => {
     const createNfts = schemaSql.indexOf("create table if not exists rmv_feedback_nfts");
     const alterNfts = schemaSql.indexOf("alter table rmv_feedback_nfts");
     assert.ok(createNfts > -1 && alterNfts > createNfts);
+
+    const createPayouts = schemaSql.indexOf("create table if not exists rmv_payout_destinations");
+    const alterPayouts = schemaSql.indexOf("alter table rmv_payout_destinations");
+    assert.ok(createPayouts > -1 && alterPayouts > createPayouts);
   });
 });
 
@@ -263,5 +272,66 @@ describe("StreamyAdminSplitter Base/USDC parity", () => {
       ["updates", "nonce", "deadline"],
     );
     assert.equal(td.message.updates[0].shares, "80");
+  });
+
+  it("supports dual-chain Solana SPL USDC and Ethereum/Base ERC20 USDC configs & address validation", () => {
+    const solUsdcMainnet = SOLANA_NETWORK_CONFIG["mainnet-beta"].usdcMint;
+    const solUsdcDevnet = SOLANA_NETWORK_CONFIG.devnet.usdcMint;
+
+    assert.equal(isValidSolanaAddress(solUsdcMainnet), true);
+    assert.equal(isValidSolanaAddress(solUsdcDevnet), true);
+    assert.equal(isValidSolanaAddress(wallet), false);
+    assert.equal(isValidSolanaAddress("0OIl-invalid-base58-chars-1234567890"), false);
+    assert.equal(isValidSolanaAddress("too-short"), false);
+
+    assert.equal(isValidAddressForFamily("solana", solUsdcMainnet), true);
+    assert.equal(isValidAddressForFamily("solana", wallet), false);
+    assert.equal(isValidAddressForFamily("evm", wallet), true);
+    assert.equal(isValidAddressForFamily("evm", solUsdcMainnet), false);
+
+    for (const cid of [1, 11155111, 8453, 84532]) {
+      assert.ok(EVM_CHAIN_CONFIG[cid], `Missing EVM_CHAIN_CONFIG[${cid}]`);
+      assert.equal(isValidEvmAddress(EVM_CHAIN_CONFIG[cid].usdcAddress), true);
+    }
+  });
+});
+
+describe("Comment Protocol commitTxSignature proof extraction", () => {
+  it("extracts commitTxSignature, nested batch signature, legacy solana_tx, and verifiedOnChain fallback", () => {
+    const modern = extractProofCommitment({
+      commitTxSignature: "5xYzAbCdEfGh123456789",
+      onChainBatchId: "batch_42",
+      cid: "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+    });
+    assert.equal(modern.solanaTx, "5xYzAbCdEfGh123456789");
+    assert.equal(modern.solanaRecord, "batch_42");
+    assert.equal(modern.commitmentStatus, "committed");
+    assert.ok(modern.cid.startsWith("bafy"));
+
+    const nested = extractProofCommitment({
+      batch: { id: "batch_99", commitTxSignature: "9NestedSigABC" },
+    });
+    assert.equal(nested.solanaTx, "9NestedSigABC");
+    assert.equal(nested.solanaRecord, "batch_99");
+    assert.equal(nested.commitmentStatus, "committed");
+
+    const legacy = extractProofCommitment({
+      solana_tx: "LegacyTx123",
+      solana_record: "RecPubkey123",
+      leaf_hash: "0xdeadbeef",
+      commitment_status: "finalized",
+    });
+    assert.equal(legacy.solanaTx, "LegacyTx123");
+    assert.equal(legacy.solanaRecord, "RecPubkey123");
+    assert.equal(legacy.leafHash, "0xdeadbeef");
+    assert.equal(legacy.commitmentStatus, "finalized");
+
+    const pendingSig = extractProofCommitment({ verifiedOnChain: true });
+    assert.equal(pendingSig.solanaTx, "");
+    assert.equal(pendingSig.commitmentStatus, "verified");
+
+    const empty = extractProofCommitment(null);
+    assert.equal(empty.commitmentStatus, "indexed");
+    assert.equal(empty.solanaTx, "");
   });
 });
