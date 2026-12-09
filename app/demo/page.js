@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ProtocolShowcase } from "@/components/ProtocolShowcase";
 import PanoramaDemoPlayer from "@/components/PanoramaDemoPlayer";
+import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import { SiteHeader } from "@/components/SiteHeader";
+import { getRmvPublicOrigin } from "@/lib/commentProtocol/target";
 
 const STEPS = [
   {
@@ -138,11 +140,18 @@ export default function DemoPage() {
       </section>
 
       <section className="panel">
-        <h2>Panorama sample playback</h2>
+        <h2>Panorama sample playback + embedded comments</h2>
         <p className="muted">
-          Demo creator video from the Panorama catalog (<code>pub_ratemyvideo</code>).
+          Demo creator video from the Panorama catalog (<code>pub_ratemyvideo</code>), with live
+          Comment Protocol embedded comments right below.
         </p>
         <PanoramaDemoPlayer />
+        <CommentProtocolEmbed
+          targetUrl={`${getRmvPublicOrigin()}/demo`}
+          shareUrl={`${getRmvPublicOrigin()}/demo`}
+          minHeight={420}
+          title="Comment Protocol discussion for RateMyVideo demo"
+        />
       </section>
 
       <section className="panel">

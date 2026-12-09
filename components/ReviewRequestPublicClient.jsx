@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { SiteHeader } from "@/components/SiteHeader";
 import { ProtocolThread } from "@/components/ProtocolThread.jsx";
+import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed.jsx";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target";
 
 const DIMS = ["hook", "pacing", "clarity", "emotion", "conversion"];
 
@@ -13,6 +15,9 @@ export function ReviewRequestPublicClient({ requestId }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [seekSec, setSeekSec] = useState(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const canonicalShareUrl = reviewRequestThreadTarget(requestId).id;
 
   const load = useCallback(
     async (signal) => {
@@ -99,9 +104,35 @@ export function ReviewRequestPublicClient({ requestId }) {
               ) : null}
             </div>
           </div>
-          <Link href="/dashboard" className="btn btn-primary btn-sm">
-            Review in Studio
-          </Link>
+          <div className="cta-row">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={async () => {
+                if (typeof navigator === "undefined" || !navigator.clipboard) return;
+                try {
+                  await navigator.clipboard.writeText(canonicalShareUrl);
+                  setCopiedLink(true);
+                  window.setTimeout(() => setCopiedLink(false), 1800);
+                } catch {
+                  // ignore clipboard errors
+                }
+              }}
+            >
+              {copiedLink ? "Share link copied ✓" : "Copy share link"}
+            </button>
+            {req.videoId ? (
+              <Link
+                href={`/videos/${encodeURIComponent(req.videoId)}`}
+                className="btn btn-secondary btn-sm"
+              >
+                Video page
+              </Link>
+            ) : null}
+            <Link href="/dashboard" className="btn btn-primary btn-sm">
+              Review in Studio
+            </Link>
+          </div>
         </div>
 
         {req.brief ? <p className="lede">{req.brief}</p> : null}
@@ -117,6 +148,13 @@ export function ReviewRequestPublicClient({ requestId }) {
             seekToSeconds={seekSec}
           />
         ) : null}
+
+        <CommentProtocolEmbed
+          targetUrl={canonicalShareUrl}
+          shareUrl={canonicalShareUrl}
+          minHeight={440}
+          title={`Comment Protocol discussion for ${req.title || "Review request"}`}
+        />
       </section>
 
       <section className="panel">

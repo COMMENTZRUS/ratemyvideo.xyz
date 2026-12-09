@@ -17,7 +17,19 @@ import { hookClipUrl } from "../lib/rmv/hookClip.js";
 import { summarizeReviewSet } from "../lib/rmv/summarize.js";
 import { distributeEscrowCents, scoreReview } from "../lib/rmv/bountyScoring.js";
 import { schemaSql } from "../lib/db/schema.js";
-import { normalizeUrlTarget, reviewRequestThreadTarget } from "../lib/commentProtocol/target.js";
+import {
+  normalizeUrlTarget,
+  reviewRequestThreadTarget,
+  videoThreadTarget,
+} from "../lib/commentProtocol/target.js";
+import {
+  buildDomainEmbedSrc,
+  buildEmbedScriptSnippet,
+  buildOpenThreadHref,
+  buildProtocolEmbedSrc,
+  isTrustedEmbedMessageOrigin,
+  resolveCommentProtocolEmbedOrigin,
+} from "../lib/commentProtocol/embed.js";
 import { flattenProtocolRoots } from "../lib/commentProtocol/constants.js";
 import { resolvePanoramaAssetUrl } from "../lib/panoramaMarket.js";
 import { centsToLamports, getPublicSolanaRpcUrl } from "../lib/solana/config.js";
@@ -333,5 +345,79 @@ describe("Comment Protocol commitTxSignature proof extraction", () => {
     const empty = extractProofCommitment(null);
     assert.equal(empty.commitmentStatus, "indexed");
     assert.equal(empty.solanaTx, "");
+  });
+});
+
+describe("Comment Protocol developer embed builder & video link targets", () => {
+  it("anchors shareable video link pages to canonical /videos/[id] URLs", () => {
+    const t = videoThreadTarget("vid_abc123");
+    assert.equal(t.type, "url");
+    assert.equal(t.id, "https://ratemyvideo.xyz/videos/vid_abc123");
+  });
+
+  it("builds exact /embed/protocol and /embed/{domain} iframe URLs and embed.js snippets", () => {
+    const targetUrl = "https://ratemyvideo.xyz/videos/vid_abc123?utm_source=twitter";
+    const protoSrc = buildProtocolEmbedSrc({
+      targetUrl,
+      appId: "ratemyvideo",
+      theme: "light",
+      embedId: "cp_rmv_1",
+    });
+    const parsedProto = new URL(protoSrc);
+    assert.equal(parsedProto.origin, "https://www.commentprotocol.com");
+    assert.equal(parsedProto.pathname, "/embed/protocol");
+    assert.equal(parsedProto.searchParams.get("url"), "https://ratemyvideo.xyz/videos/vid_abc123");
+    assert.equal(parsedProto.searchParams.get("appId"), "ratemyvideo");
+    assert.equal(parsedProto.searchParams.get("theme"), "light");
+    assert.equal(parsedProto.searchParams.get("embedId"), "cp_rmv_1");
+
+    const domainSrc = buildDomainEmbedSrc({
+      domain: "www.ratemyvideo.xyz",
+      targetUrl,
+      theme: "dark",
+      embedId: "cp_rmv_2",
+    });
+    const parsedDomain = new URL(domainSrc);
+    assert.equal(parsedDomain.pathname, "/embed/ratemyvideo.xyz");
+    assert.equal(parsedDomain.searchParams.get("theme"), "dark");
+    assert.equal(parsedDomain.searchParams.get("url"), "https://ratemyvideo.xyz/videos/vid_abc123");
+
+    const scriptProto = buildEmbedScriptSnippet({
+      mode: "protocol",
+      targetUrl,
+      appId: "ratemyvideo",
+      height: 480,
+    });
+    assert.ok(scriptProto.includes('src="https://www.commentprotocol.com/embed.js"'));
+    assert.ok(scriptProto.includes('data-mode="protocol"'));
+    assert.ok(scriptProto.includes('data-url="https://ratemyvideo.xyz/videos/vid_abc123"'));
+    assert.ok(scriptProto.includes('data-app="ratemyvideo"'));
+    assert.ok(scriptProto.includes('data-height="480"'));
+
+    const scriptDomain = buildEmbedScriptSnippet({
+      mode: "domain",
+      domain: "ratemyvideo.xyz",
+      targetUrl,
+      theme: "dark",
+    });
+    assert.ok(scriptDomain.includes('data-domain="ratemyvideo.xyz"'));
+    assert.ok(scriptDomain.includes('data-theme="dark"'));
+
+    const openHref = buildOpenThreadHref(targetUrl);
+    assert.equal(
+      openHref,
+      "https://www.commentprotocol.com/thread/ratemyvideo.xyz?url=https%3A%2F%2Fratemyvideo.xyz%2Fvideos%2Fvid_abc123",
+    );
+  });
+
+  it("validates trusted embed origins and rejects untrusted postMessage origins", () => {
+    assert.equal(resolveCommentProtocolEmbedOrigin("https://evil.example"), "https://www.commentprotocol.com");
+    assert.equal(resolveCommentProtocolEmbedOrigin("https://commentprotocol.com"), "https://commentprotocol.com");
+    assert.equal(resolveCommentProtocolEmbedOrigin("http://localhost:3000"), "http://localhost:3000");
+
+    assert.equal(isTrustedEmbedMessageOrigin("https://www.commentprotocol.com"), true);
+    assert.equal(isTrustedEmbedMessageOrigin("https://commentprotocol.com"), true);
+    assert.equal(isTrustedEmbedMessageOrigin("https://evil.example"), false);
+    assert.equal(isTrustedEmbedMessageOrigin(""), false);
   });
 });
