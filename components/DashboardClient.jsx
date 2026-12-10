@@ -10,6 +10,7 @@ import { PlatformPanel } from "@/components/PlatformPanel";
 import { ThumbnailTestsPanel } from "@/components/ThumbnailTestsPanel";
 import { ProtocolShowcase } from "@/components/ProtocolShowcase";
 import { ProtocolThread } from "@/components/ProtocolThread";
+import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import { SolanaFundButton } from "@/components/SolanaFundButton";
 import { SiteHeader } from "@/components/SiteHeader";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
@@ -17,6 +18,7 @@ import {
   fetchReviewRequestThread,
   postReviewRequestComment,
 } from "@/lib/commentProtocol/adapter";
+import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
 import { pickPanoramaPlaybackId, pickRmvVideoIdForPlayback } from "@/lib/panoramaMarket";
 
 const SCORE_DIMS = [
@@ -158,6 +160,22 @@ function DashboardInner() {
       }, 6500);
     }
   }, []);
+
+  const copyShareUrl = useCallback(
+    async (url, label = "Share link") => {
+      if (typeof navigator === "undefined" || !navigator.clipboard) {
+        flash("error", "Clipboard unavailable in this browser.");
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        flash("ok", `${label} copied to clipboard.`);
+      } catch {
+        flash("error", "Could not copy link.");
+      }
+    },
+    [flash],
+  );
 
   useEffect(() => {
     return () => {
@@ -931,6 +949,7 @@ function DashboardInner() {
                     const blobUrl = v.blob_url || v.blobUrl || "";
                     const panId = pickPanoramaPlaybackId(v);
                     const showingPreview = previewVideoId === v.id;
+                    const videoShareUrl = videoThreadTarget(v.id).id;
                     return (
                       <div key={v.id} className="item-card">
                         <div className="item-card__head">
@@ -952,6 +971,26 @@ function DashboardInner() {
                               onClick={() => setPreviewVideoId(showingPreview ? "" : v.id)}
                             >
                               {showingPreview ? "Hide preview" : "Preview"}
+                            </button>
+                            <Link
+                              href={`/videos/${encodeURIComponent(v.id)}`}
+                              className="btn btn-sm btn-secondary"
+                            >
+                              Video link
+                            </Link>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              onClick={() =>
+                                copyShareUrl(
+                                  videoShareUrl,
+                                  isPublic
+                                    ? "Public video link (with embedded comments)"
+                                    : "Video link (publish to Discover so others can open it)",
+                                )
+                              }
+                            >
+                              Copy share link
                             </button>
                             <button
                               type="button"
@@ -982,13 +1021,22 @@ function DashboardInner() {
                           </div>
                         </div>
                         {showingPreview ? (
-                          <PanoramaCreatorVideo
-                            compact
-                            panoramaVideoId={panId}
-                            rmvVideoId={v.id}
-                            fallbackBlobUrl={blobUrl}
-                            title={v.title}
-                          />
+                          <>
+                            <PanoramaCreatorVideo
+                              compact
+                              panoramaVideoId={panId}
+                              rmvVideoId={v.id}
+                              fallbackBlobUrl={blobUrl}
+                              title={v.title}
+                            />
+                            <CommentProtocolEmbed
+                              targetUrl={videoShareUrl}
+                              shareUrl={videoShareUrl}
+                              compact
+                              minHeight={380}
+                              title={`Comment Protocol discussion for ${v.title}`}
+                            />
+                          </>
                         ) : null}
                       </div>
                     );
@@ -1297,6 +1345,18 @@ function DashboardInner() {
                             >
                               Public link
                             </Link>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              onClick={() =>
+                                copyShareUrl(
+                                  reviewRequestThreadTarget(r.id).id,
+                                  "Review share link (with embedded comments)",
+                                )
+                              }
+                            >
+                              Copy link
+                            </button>
                             <button
                               type="button"
                               className="btn btn-sm btn-secondary"
@@ -1667,6 +1727,13 @@ function DashboardInner() {
                               ))}
                             </div>
                           ) : null}
+                          <CommentProtocolEmbed
+                            targetUrl={reviewRequestThreadTarget(r.id).id}
+                            shareUrl={reviewRequestThreadTarget(r.id).id}
+                            compact
+                            minHeight={360}
+                            title={`Comment Protocol discussion for ${r.video_title || r.video_id}`}
+                          />
                         </>
                       ) : null}
 

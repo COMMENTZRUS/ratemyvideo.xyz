@@ -1,0 +1,91 @@
+import { NextResponse } from "next/server";
+import { getSession } from "@/lib/auth/session";
+import { isRmvAdmin } from "@/lib/auth/rmvAdmin";
+import { checkRateLimit } from "@/lib/security/rateLimit";
+import { publicReviewerHandle, rateLimitKey } from "@/lib/api/helpers";
+import { hasDatabase, sql } from "@/lib/db/client";
+import { getStore } from "@/lib/db/memoryStore";
+import { getVideoById } from "@/lib/db/repositories";
+import { videoThreadTarget } from "@/lib/commentProtocol/target";
+import { buildProtocolEmbedSrc } from "@/lib/commentProtocol/embed";
+
+async function listRequestsForVideo(videoId) {
+  if (hasDatabase()) {
+    const res = await sql(
+      `select id, status, goals, review_mode, hook_seconds, reviewer_target, created_at
+       from rmv_review_requests
+       where video_id = $1
+       order by created_at desc
+       limit 10`,
+      [videoId],
+    );
+    return res.rows.map((r) => ({
+      id: r.id,
+      status: r.status,
+      goals: r.goals || "",
+      reviewMode: r.review_mode || "full",
+      hookSeconds: r.hook_seconds || 10,
+      reviewerTarget: r.reviewer_target || 10,
+      createdAt: r.created_at,
+    }));
+  }
+  return (getStore().reviewRequests || [])
+    .filter((r) => (r.videoId || r.video_id) === videoId)
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+    .slice(0, 10)
+    .map((r) => ({
+      id: r.id,
+      status: r.status,
+      goals: r.goals || "",
+      reviewMode: r.reviewMode || r.review_mode || "full",
+      hookSeconds: r.hookSeconds || r.hook_seconds || 10,
+      reviewerTarget: r.reviewerTarget || r.reviewer_target || 10,
+      createdAt: r.createdAt || r.created_at,
+    }));
+}
+
+export async function GET(req, context) {
+  if (!checkRateLimit(rateLimitKey(req, "rmv_vid_public"), 120, 60_000)) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
+  const { id } = await context.params;
+  const video = await getVideoById(id);
+  if (!video) {
+    return NextResponse.json({ error: "Video not found" }, { status: 404 });
+  }
+
+  const session = await getSession();
+  const ownerId = video.user_id || video.userId;
+  const isOwner = Boolean(session?.userId && ownerId === session.userId);
+  const isAdmin = isRmvAdmin(session?.privyUserId);
+  const isPublicVideo = Boolean(video.is_public || video.isPublic);
+
+  const allRequests = await listRequestsForVideo(video.id);
+  const openRequests = allRequests.filter((r) => r.status === "open");
+
+  if (!isOwner && !isAdmin && !isPublicVideo && openRequests.length === 0) {
+    return NextResponse.json({ error: "Video not found" }, { status: 404 });
+  }
+
+  const threadTarget = videoThreadTarget(video.id);
+  const visibleRequests = isOwner || isAdmin ? allRequests : openRequests;
+
+  return NextResponse.json({
+    video: {
+      id: video.id,
+      title: video.title || "Video",
+      description: video.description || "",
+      blobUrl: video.blob_url || video.blobUrl || "",
+      panoramaVideoId: video.panorama_video_id || video.panoramaVideoId || "",
+      isPublic: isPublicVideo,
+      creatorHandle: publicReviewerHandle(ownerId),
+      createdAt: video.created_at || video.createdAt,
+    },
+    isOwner,
+    reviewRequests: visibleRequests,
+    shareUrl: threadTarget.id,
+    threadTarget,
+    embedSrc: buildProtocolEmbedSrc({ targetUrl: threadTarget.id }),
+  });
+}

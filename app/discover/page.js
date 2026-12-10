@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import { SiteHeader } from "@/components/SiteHeader";
 import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
+import { videoThreadTarget } from "@/lib/commentProtocol/target";
 
 export default function DiscoverPage() {
   const [videos, setVideos] = useState([]);
@@ -11,6 +14,7 @@ export default function DiscoverPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [playingId, setPlayingId] = useState("");
+  const [copiedId, setCopiedId] = useState("");
 
   useEffect(() => {
     const ac = new AbortController();
@@ -64,11 +68,14 @@ export default function DiscoverPage() {
             const panoramaId = pickPanoramaPlaybackId(v);
             const blobUrl = v.blob_url || "";
             const isPlaying = playingId === v.id;
+            const shareUrl = videoThreadTarget(v.id).id;
             return (
               <div key={v.id} className="item-card">
                 <div className="item-card__head">
                   <div>
-                    <strong>{v.title}</strong>
+                    <Link href={`/videos/${encodeURIComponent(v.id)}`} style={{ textDecoration: "none", color: "inherit" }}>
+                      <strong>{v.title}</strong>
+                    </Link>
                     {v.creator_handle ? (
                       <span className="muted" style={{ marginLeft: 8 }}>
                         by {v.creator_handle}
@@ -80,22 +87,57 @@ export default function DiscoverPage() {
                       </p>
                     ) : null}
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => setPlayingId(isPlaying ? "" : v.id)}
-                  >
-                    {isPlaying ? "Hide" : "Watch"}
-                  </button>
+                  <div className="cta-row">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => setPlayingId(isPlaying ? "" : v.id)}
+                    >
+                      {isPlaying ? "Hide" : "Watch & comment"}
+                    </button>
+                    <Link
+                      href={`/videos/${encodeURIComponent(v.id)}`}
+                      className="btn btn-sm btn-secondary"
+                    >
+                      Video page
+                    </Link>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      onClick={async () => {
+                        if (typeof navigator === "undefined" || !navigator.clipboard) return;
+                        try {
+                          await navigator.clipboard.writeText(shareUrl);
+                          setCopiedId(v.id);
+                          window.setTimeout(() => {
+                            setCopiedId((curr) => (curr === v.id ? "" : curr));
+                          }, 1800);
+                        } catch {
+                          // ignore clipboard errors
+                        }
+                      }}
+                    >
+                      {copiedId === v.id ? "Link copied ✓" : "Copy link"}
+                    </button>
+                  </div>
                 </div>
                 {isPlaying ? (
-                  <PanoramaCreatorVideo
-                    compact
-                    panoramaVideoId={panoramaId}
-                    rmvVideoId={v.id}
-                    fallbackBlobUrl={blobUrl}
-                    title={v.title}
-                  />
+                  <>
+                    <PanoramaCreatorVideo
+                      compact
+                      panoramaVideoId={panoramaId}
+                      rmvVideoId={v.id}
+                      fallbackBlobUrl={blobUrl}
+                      title={v.title}
+                    />
+                    <CommentProtocolEmbed
+                      targetUrl={shareUrl}
+                      shareUrl={shareUrl}
+                      compact
+                      minHeight={380}
+                      title={`Comment Protocol discussion for ${v.title}`}
+                    />
+                  </>
                 ) : null}
               </div>
             );
