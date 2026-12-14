@@ -80,6 +80,7 @@ function DashboardInner() {
   const { wallets: solanaWallets } = useSolanaWallets();
 
   const [activeTab, setActiveTab] = useState("publish");
+  const [wizardResetKey, setWizardResetKey] = useState(0);
   const [sessionUser, setSessionUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncingSession, setSyncingSession] = useState(false);
@@ -799,6 +800,17 @@ function DashboardInner() {
   const selectedTemplate = templates.find((t) => t.slug === templateSlug);
   const unreviewedCount = openRequests.filter((r) => !r.already_reviewed).length;
 
+  const openAddNewVideo = useCallback(() => {
+    setActiveTab("publish");
+    setWizardResetKey((k) => k + 1);
+    if (typeof window !== "undefined") {
+      window.setTimeout(() => {
+        const el = document.getElementById("add-new-video-wizard");
+        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 30);
+    }
+  }, []);
+
   return (
     <div className="dashboard">
       <SiteHeader
@@ -811,16 +823,39 @@ function DashboardInner() {
         }
       />
 
-      <div className="item-card__head" style={{ marginBottom: "0.75rem" }}>
+      <div className="callout-add-video">
         <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Creator &amp; Reviewer Studio</h1>
+          <p className="eyebrow" style={{ marginBottom: "0.2rem" }}>
+            1. upload video · 2. set ETH / Solana USDC bounty (3.5% fee) · 3. publish link
+          </p>
+          <h1 style={{ marginBottom: "0.2rem", fontSize: "clamp(1.45rem, 3vw, 2.05rem)" }}>
+            Creator Studio
+          </h1>
           {sessionUser ? (
             <p className="muted" style={{ margin: 0 }}>
               Signed in{sessionUser.email ? ` as ${sessionUser.email}` : ""} ·{" "}
-              {videos.length} videos · {myRequests.length} requests · {unreviewedCount} open to review
+              {videos.length} videos · {myRequests.length} links · {unreviewedCount} open to review
             </p>
-          ) : null}
+          ) : (
+            <p className="muted" style={{ margin: 0 }}>
+              Sign in with one click to upload your video, set USDC commenter bounty terms, and get a shareable link.
+            </p>
+          )}
         </div>
+        {sessionUser ? (
+          <button type="button" className="btn btn-cta-xl" onClick={openAddNewVideo}>
+            + Add New Video
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-cta-xl"
+            disabled={!privy.ready || loading || syncingSession}
+            onClick={handleSignIn}
+          >
+            + Sign in &amp; Add New Video
+          </button>
+        )}
       </div>
 
       {msg.text ? (
@@ -874,11 +909,14 @@ function DashboardInner() {
 
           {/* TAB 0: 3-STEP PUBLISH VIDEO LINK WIZARD */}
           {activeTab === "publish" ? (
-            <CreateVideoLinkWizard
-              videos={videos}
-              onPublished={() => void refreshLists()}
-              flash={flash}
-            />
+            <div id="add-new-video-wizard">
+              <CreateVideoLinkWizard
+                key={wizardResetKey}
+                videos={videos}
+                onPublished={() => void refreshLists()}
+                flash={flash}
+              />
+            </div>
           ) : null}
 
           {/* TAB 1: MY VIDEOS */}

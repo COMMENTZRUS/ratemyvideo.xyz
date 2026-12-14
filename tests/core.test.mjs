@@ -15,7 +15,13 @@ import { buildEditSuggestions } from "../lib/rmv/editSuggestions.js";
 import { buildPremiereCsvMarkers, secondsToSmpte } from "../lib/rmv/premiereMarkers.js";
 import { hookClipUrl } from "../lib/rmv/hookClip.js";
 import { summarizeReviewSet } from "../lib/rmv/summarize.js";
-import { distributeEscrowCents, scoreReview } from "../lib/rmv/bountyScoring.js";
+import {
+  PLATFORM_FEE_BPS,
+  computeBountyFeeSplit,
+  distributeBountyNetOfFee,
+  distributeEscrowCents,
+  scoreReview,
+} from "../lib/rmv/bountyScoring.js";
 import { schemaSql } from "../lib/db/schema.js";
 import {
   normalizeUrlTarget,
@@ -100,6 +106,10 @@ describe("Database schema DDL order", () => {
     const createBounties = schemaSql.indexOf("create table if not exists rmv_bounties");
     const alterBounties = schemaSql.indexOf("alter table rmv_bounties");
     assert.ok(createBounties > -1 && alterBounties > createBounties);
+
+    const createBatches = schemaSql.indexOf("create table if not exists rmv_payout_batches");
+    const alterBatches = schemaSql.indexOf("alter table rmv_payout_batches");
+    assert.ok(createBatches > -1 && alterBatches > createBatches);
   });
 });
 
@@ -136,7 +146,7 @@ describe("Proof hashing", () => {
 });
 
 describe("Solana bounty & scoring fairness", () => {
-  it("never distributes more cents than funded escrow", () => {
+  it("never distributes more cents than funded escrow and accurately deducts 3.5% platform fee", () => {
     const shares = distributeEscrowCents(100, 3);
     assert.deepEqual(shares, [34, 33, 33]);
     assert.equal(
@@ -144,6 +154,22 @@ describe("Solana bounty & scoring fairness", () => {
       100,
     );
     assert.deepEqual(distributeEscrowCents(2, 5), []);
+
+    // 3.5% platform fee (350 bps)
+    assert.equal(PLATFORM_FEE_BPS, 350);
+    const hundred = computeBountyFeeSplit(10_000); // $100.00
+    assert.equal(hundred.feeCents, 350); // $3.50
+    assert.equal(hundred.netPoolCents, 9_650); // $96.50
+    assert.equal(hundred.feeCents + hundred.netPoolCents, hundred.grossCents);
+
+    const twentyFive = distributeBountyNetOfFee(2_500, 3); // $25.00 split among 3 winners
+    assert.equal(twentyFive.feeCents, 88); // $0.88 (3.5%)
+    assert.equal(twentyFive.netPoolCents, 2_412); // $24.12
+    assert.deepEqual(twentyFive.shares, [804, 804, 804]);
+    assert.equal(
+      twentyFive.feeCents + twentyFive.shares.reduce((a, b) => a + b, 0),
+      2_500,
+    );
   });
 
   it("ranks constructive detailed critiques higher than 5/5 spam", () => {

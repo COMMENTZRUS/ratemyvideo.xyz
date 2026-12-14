@@ -5,6 +5,11 @@ import Link from "next/link";
 import { put } from "@vercel/blob/client";
 import { EVM_CHAIN_CONFIG, SOLANA_NETWORK_CONFIG } from "@/lib/revenue/splitter";
 import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
+import {
+  PLATFORM_FEE_BPS,
+  PLATFORM_FEE_PERCENT,
+  computeBountyFeeSplit,
+} from "@/lib/rmv/bountyScoring";
 import { SolanaFundButton } from "@/components/SolanaFundButton";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
@@ -12,11 +17,25 @@ import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
 
 const USDC_PRESETS = [10, 25, 50, 100];
 const TOP_PCT_PRESETS = [10, 20, 25, 50];
+const TOP_COUNT_PRESETS = [1, 3, 5, 10];
+
+function titleFromFilename(filename) {
+  return String(filename || "")
+    .replace(/\.[^.]+$/, "")
+    .replace(/[-_]+/g, " ")
+    .trim();
+}
+
+function formatFileSizeMb(bytes) {
+  const mb = Number(bytes || 0) / (1024 * 1024);
+  if (!Number.isFinite(mb) || mb <= 0) return "";
+  return mb < 1 ? `${Math.round(mb * 1024)} KB` : `${mb.toFixed(1)} MB`;
+}
 
 /**
  * Guided 3-step creator onboarding flow:
- * 1. Upload video (or pick an uploaded video)
- * 2. Set USDC bounty terms for commenters (Solana SPL USDC or Ethereum / Base ERC20 USDC)
+ * 1. Drag/drop upload video (or pick an uploaded video)
+ * 2. Set ETH or Solana USDC bounty terms for commenters (3.5% platform fee)
  * 3. Publish & share link (with embedded Comment Protocol comments + optional instant funding)
  */
 export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
@@ -28,19 +47,22 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [file, setFile] = useState(null);
+  const [dragging, setDragging] = useState(false);
   const [reviewMode, setReviewMode] = useState("full");
   const [hookSeconds, setHookSeconds] = useState(10);
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [selectedVideo, setSelectedVideo] = useState(null);
 
-  // Step 2: USDC bounty terms for commenters
+  // Step 2: USDC bounty terms for commenters (3.5% platform fee)
   const [enableBounty, setEnableBounty] = useState(true);
   const [chainFamily, setChainFamily] = useState("solana"); // "solana" | "evm"
   const [solanaNetwork, setSolanaNetwork] = useState("devnet");
   const [evmChainId, setEvmChainId] = useState(8453);
   const [bountyDollars, setBountyDollars] = useState(25);
+  const [payoutRuleType, setPayoutRuleType] = useState("percent"); // "percent" | "count"
   const [topPct, setTopPct] = useState(20);
+  const [topCount, setTopCount] = useState(3);
   const [reviewerTarget, setReviewerTarget] = useState(10);
   const [termsNote, setTermsNote] = useState("");
   const [publishing, setPublishing] = useState(false);
@@ -49,6 +71,21 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
   const [published, setPublished] = useState(null);
   const [copiedKey, setCopiedKey] = useState("");
   const [bountyRefreshKey, setBountyRefreshKey] = useState(0);
+
+  const grossCents = Math.max(0, Math.round(Number(bountyDollars || 0) * 100));
+  const feeSplit = computeBountyFeeSplit(grossCents, PLATFORM_FEE_BPS);
+  const effectiveTopPct =
+    payoutRuleType === "count"
+      ? Math.min(100, Math.max(1, Math.round((Number(topCount || 1) / Math.max(1, Number(reviewerTarget || 10))) * 100)))
+      : Math.min(100, Math.max(1, Number(topPct) || 20));
+
+  function acceptDroppedFile(dropped) {
+    if (!dropped) return;
+    setFile(dropped);
+    if (!title.trim()) {
+      setTitle(titleFromFilename(dropped.name));
+    }
+  }
 
   async function copyUrl(key, url) {
     if (!url || typeof navigator === "undefined" || !navigator.clipboard) return;
@@ -69,7 +106,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
       return;
     }
     if (!file) {
-      flash?.("error", "Choose a video file (.mp4, .webm, .mov, or .mkv).");
+      flash?.("error", "Drop or choose a video file (.mp4, .webm, .mov, or .mkv).");
       return;
     }
 
@@ -152,8 +189,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
       return;
     }
 
-    const amountCents = Math.round(Number(bountyDollars || 0) * 100);
-    if (enableBounty && (!Number.isFinite(amountCents) || amountCents < 100)) {
+    if (enableBounty && (!Number.isFinite(grossCents) || grossCents < 100)) {
       flash?.("error", "Minimum USDC bounty pool is $1.00.");
       return;
     }
@@ -174,13 +210,21 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
       }
 
       // 2. Create review request linked to the video
+      const rulePrefix =
+        payoutRuleType === "count" ? `Top ${topCount} commenters` : `Top ${effectiveTopPct}% of commenters`;
+      const combinedTerms = termsNote.trim()
+        ? `${rulePrefix} · ${termsNote.trim()}`
+        : payoutRuleType === "count"
+          ? rulePrefix
+          : "";
+
       const reqRes = await fetch("/api/review-requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
           videoId: selectedVideo.id,
-          goals: description.trim() || termsNote.trim(),
+          goals: description.trim() || combinedTerms,
           reviewerTarget: Math.max(1, Math.min(500, Number(reviewerTarget) || 10)),
           templateSlug: "general",
           reviewMode,
@@ -195,7 +239,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
       const requestId = reqJson.request.id;
       let bountyResult = null;
 
-      // 3. Attach dual-chain ETH / SOL USDC bounty terms
+      // 3. Attach dual-chain ETH / SOL USDC bounty terms (3.5% platform fee)
       if (enableBounty) {
         const tokenAddress =
           chainFamily === "evm"
@@ -209,14 +253,14 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
             headers: { "Content-Type": "application/json" },
             credentials: "include",
             body: JSON.stringify({
-              amountCents,
-              minTopPercentile: Math.min(100, Math.max(1, Number(topPct) || 20)),
+              amountCents: grossCents,
+              minTopPercentile: effectiveTopPct,
               asset: "USDC",
               chainFamily,
               network: chainFamily === "solana" ? solanaNetwork : undefined,
               chainId: chainFamily === "evm" ? Number(evmChainId) : undefined,
               tokenAddress,
-              termsNote: termsNote.trim(),
+              termsNote: combinedTerms.slice(0, 400),
             }),
           },
         );
@@ -267,10 +311,11 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
     <section className="panel" style={{ marginBottom: 0 }}>
       <div className="item-card__head" style={{ marginBottom: "0.75rem" }}>
         <div>
-          <h2 style={{ marginBottom: "0.2rem" }}>Publish a shareable video link</h2>
+          <h2 style={{ marginBottom: "0.2rem" }}>Add New Video &amp; Publish Link</h2>
           <p className="muted" style={{ margin: 0 }}>
-            3 quick steps: upload your video, set ETH or Solana USDC bounty terms for commenters,
-            and get a ready-to-share link with Comment Protocol comments embedded.
+            Upload your video, set ETH or Solana USDC bounty terms for commenters (
+            {PLATFORM_FEE_PERCENT}% platform fee), and get a shareable link with Comment Protocol
+            comments embedded.
           </p>
         </div>
       </div>
@@ -293,12 +338,14 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
         ].map((s) => {
           const isActive = step === s.n;
           const isDone = step > s.n;
+          const clickable =
+            s.n === 1 || (s.n === 2 && Boolean(selectedVideo)) || (s.n === 3 && Boolean(published));
           return (
             <button
               key={s.n}
               type="button"
               role="listitem"
-              disabled={s.n === 2 && !selectedVideo || s.n === 3 && !published}
+              disabled={!clickable}
               onClick={() => {
                 if (s.n === 1) setStep(1);
                 if (s.n === 2 && selectedVideo) setStep(2);
@@ -320,12 +367,8 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
                     : "rgba(255, 255, 255, 0.65)",
                 fontWeight: isActive || isDone ? 700 : 500,
                 fontSize: "0.86rem",
-                cursor:
-                  s.n === 1 || (s.n === 2 && selectedVideo) || (s.n === 3 && published)
-                    ? "pointer"
-                    : "default",
-                opacity:
-                  s.n === 1 || (s.n === 2 && selectedVideo) || (s.n === 3 && published) ? 1 : 0.6,
+                cursor: clickable ? "pointer" : "default",
+                opacity: clickable ? 1 : 0.6,
               }}
             >
               {isDone ? "✓ " : ""}
@@ -335,10 +378,65 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
         })}
       </div>
 
-      {/* STEP 1: UPLOAD VIDEO */}
+      {/* STEP 1: DRAG & DROP VIDEO UPLOAD */}
       {step === 1 ? (
         <div>
           <form onSubmit={handleStep1Upload}>
+            <div className="field">
+              <label htmlFor="wiz-file">Drop your video here</label>
+              <div
+                className={dragging ? "video-dropzone video-dropzone--active" : "video-dropzone"}
+                role="button"
+                tabIndex={0}
+                onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  const dropped = e.dataTransfer?.files?.[0];
+                  if (dropped) acceptDroppedFile(dropped);
+                }}
+              >
+                <input
+                  ref={fileInputRef}
+                  id="wiz-file"
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,.mkv"
+                  style={{ display: "none" }}
+                  onChange={(e) => acceptDroppedFile(e.target.files?.[0] || null)}
+                />
+                {file ? (
+                  <>
+                    <strong style={{ fontSize: "0.96rem", color: "#12587c" }}>
+                      ✓ {file.name} ({formatFileSizeMb(file.size)})
+                    </strong>
+                    <span className="muted" style={{ fontSize: "0.82rem" }}>
+                      Click or drag another file to replace
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <strong style={{ fontSize: "1rem", color: "#12587c" }}>
+                      Drag &amp; drop your video file here, or click to browse
+                    </strong>
+                    <span className="muted" style={{ fontSize: "0.83rem" }}>
+                      Supports .mp4, .webm, .mov, .mkv — up to 500 MB
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
             <div className="grid-2">
               <div className="field">
                 <label htmlFor="wiz-title">Video title</label>
@@ -350,31 +448,6 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
                   required
                 />
               </div>
-              <div className="field">
-                <label htmlFor="wiz-file">Video file (.mp4, .webm, .mov, .mkv)</label>
-                <input
-                  ref={fileInputRef}
-                  id="wiz-file"
-                  type="file"
-                  accept="video/mp4,video/webm,video/quicktime,.mkv"
-                  onChange={(e) => setFile(e.target.files?.[0] || null)}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="field">
-              <label htmlFor="wiz-prompt">What should commenters focus on? (optional)</label>
-              <textarea
-                id="wiz-prompt"
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="e.g. Does the first 5 seconds hook you? Where does pacing drag?"
-              />
-            </div>
-
-            <div className="grid-2">
               <div className="field">
                 <label>Playback mode</label>
                 <div className="radio-row">
@@ -398,27 +471,39 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
                   </label>
                 </div>
               </div>
-              {reviewMode === "hook" ? (
-                <div className="field">
-                  <label htmlFor="wiz-hook">Hook length (seconds)</label>
-                  <input
-                    id="wiz-hook"
-                    type="number"
-                    min={3}
-                    max={120}
-                    value={hookSeconds}
-                    onChange={(e) => setHookSeconds(Number(e.target.value))}
-                  />
-                </div>
-              ) : null}
+            </div>
+
+            {reviewMode === "hook" ? (
+              <div className="field" style={{ maxWidth: 240 }}>
+                <label htmlFor="wiz-hook">Hook length (seconds)</label>
+                <input
+                  id="wiz-hook"
+                  type="number"
+                  min={3}
+                  max={120}
+                  value={hookSeconds}
+                  onChange={(e) => setHookSeconds(Number(e.target.value))}
+                />
+              </div>
+            ) : null}
+
+            <div className="field">
+              <label htmlFor="wiz-prompt">Prompt for commenters (optional)</label>
+              <textarea
+                id="wiz-prompt"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="e.g. Does the first 5 seconds hook you? Where does pacing drag?"
+              />
             </div>
 
             <div className="cta-row">
-              <button type="submit" className="btn btn-primary" disabled={uploading}>
+              <button type="submit" className="btn btn-cta-xl" disabled={uploading}>
                 {uploading
                   ? uploadPct > 0
-                    ? `Uploading (${uploadPct}%)…`
-                    : "Uploading…"
+                    ? `Uploading video (${uploadPct}%)…`
+                    : "Uploading video…"
                   : "Upload & continue to USDC terms →"}
               </button>
             </div>
@@ -430,19 +515,19 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 style={{
-                  marginTop: "0.55rem",
+                  marginTop: "0.6rem",
                   height: 8,
                   borderRadius: 999,
                   background: "rgba(112, 155, 180, 0.25)",
                   overflow: "hidden",
-                  maxWidth: 360,
+                  maxWidth: 380,
                 }}
               >
                 <div
                   style={{
                     width: `${uploadPct}%`,
                     height: "100%",
-                    background: "#1b6d96",
+                    background: "#12587c",
                     transition: "width 0.15s ease",
                   }}
                 />
@@ -510,7 +595,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
               checked={enableBounty}
               onChange={(e) => setEnableBounty(e.target.checked)}
             />
-            Reward top commenters with a USDC bounty pool
+            Reward top commenters with a USDC bounty pool ({PLATFORM_FEE_PERCENT}% platform fee)
           </label>
 
           {enableBounty ? (
@@ -565,7 +650,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
                 )}
 
                 <div className="field">
-                  <label htmlFor="wiz-usdc">Bounty pool (USDC)</label>
+                  <label htmlFor="wiz-usdc">Total bounty pool (USDC)</label>
                   <div className="cta-row" style={{ marginBottom: "0.4rem" }}>
                     {USDC_PRESETS.map((amt) => (
                       <button
@@ -595,29 +680,85 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
 
               <div className="grid-2">
                 <div className="field">
-                  <label htmlFor="wiz-pct">Reward top % of commenters</label>
-                  <div className="cta-row" style={{ marginBottom: "0.4rem" }}>
-                    {TOP_PCT_PRESETS.map((pct) => (
-                      <button
-                        key={pct}
-                        type="button"
-                        className={
-                          Number(topPct) === pct ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"
-                        }
-                        onClick={() => setTopPct(pct)}
-                      >
-                        Top {pct}%
-                      </button>
-                    ))}
+                  <label>Payout split rule</label>
+                  <div className="cta-row" style={{ marginBottom: "0.45rem" }}>
+                    <button
+                      type="button"
+                      className={
+                        payoutRuleType === "percent" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"
+                      }
+                      onClick={() => setPayoutRuleType("percent")}
+                    >
+                      Top % of commenters
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        payoutRuleType === "count" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"
+                      }
+                      onClick={() => setPayoutRuleType("count")}
+                    >
+                      Top N commenters
+                    </button>
                   </div>
-                  <input
-                    id="wiz-pct"
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={topPct}
-                    onChange={(e) => setTopPct(Number(e.target.value))}
-                  />
+
+                  {payoutRuleType === "percent" ? (
+                    <>
+                      <div className="cta-row" style={{ marginBottom: "0.4rem" }}>
+                        {TOP_PCT_PRESETS.map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            className={
+                              Number(topPct) === pct
+                                ? "btn btn-sm btn-primary"
+                                : "btn btn-sm btn-secondary"
+                            }
+                            onClick={() => setTopPct(pct)}
+                          >
+                            Top {pct}%
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        id="wiz-pct"
+                        aria-label="Top percent of commenters"
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={topPct}
+                        onChange={(e) => setTopPct(Number(e.target.value))}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <div className="cta-row" style={{ marginBottom: "0.4rem" }}>
+                        {TOP_COUNT_PRESETS.map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            className={
+                              Number(topCount) === n
+                                ? "btn btn-sm btn-primary"
+                                : "btn btn-sm btn-secondary"
+                            }
+                            onClick={() => setTopCount(n)}
+                          >
+                            Top {n}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        id="wiz-count"
+                        aria-label="Top number of commenters"
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={topCount}
+                        onChange={(e) => setTopCount(Number(e.target.value))}
+                      />
+                    </>
+                  )}
                 </div>
 
                 <div className="field">
@@ -644,11 +785,41 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
                 />
               </div>
 
+              {/* Transparent 3.5% Platform Fee Breakdown */}
+              <div className="fee-breakdown" aria-label="Bounty fee breakdown">
+                <div className="fee-breakdown__item">
+                  <span className="fee-breakdown__label">Total Bounty Escrow</span>
+                  <span className="fee-breakdown__value">
+                    ${(feeSplit.grossCents / 100).toFixed(2)} USDC
+                  </span>
+                </div>
+                <div className="fee-breakdown__item">
+                  <span className="fee-breakdown__label">
+                    Platform Fee ({PLATFORM_FEE_PERCENT}%)
+                  </span>
+                  <span className="fee-breakdown__value">
+                    -${(feeSplit.feeCents / 100).toFixed(2)} USDC
+                  </span>
+                </div>
+                <div className="fee-breakdown__item">
+                  <span className="fee-breakdown__label">Commenter Payout Pool (96.5%)</span>
+                  <span className="fee-breakdown__value" style={{ color: "#126b4a" }}>
+                    ${(feeSplit.netPoolCents / 100).toFixed(2)} USDC
+                  </span>
+                </div>
+              </div>
+
               <div className="summary-box" style={{ marginBottom: "0.9rem" }}>
-                <strong>Summary:</strong> Public share link with{" "}
-                <strong>${Number(bountyDollars || 0).toFixed(2)} USDC</strong> on{" "}
-                <strong>{railSummary}</strong>, split among the{" "}
-                <strong>top {topPct}%</strong> of commenters (target: {reviewerTarget}).
+                <strong>Summary:</strong> Public share link on <strong>{railSummary}</strong> —{" "}
+                <strong>${(feeSplit.netPoolCents / 100).toFixed(2)} USDC</strong> net pool distributed
+                to{" "}
+                <strong>
+                  {payoutRuleType === "count"
+                    ? `the top ${topCount} commenters`
+                    : `the top ${effectiveTopPct}% of commenters`}
+                </strong>{" "}
+                (after {PLATFORM_FEE_PERCENT}% platform fee on ${(feeSplit.grossCents / 100).toFixed(2)}{" "}
+                USDC total).
               </div>
             </>
           ) : (
@@ -662,7 +833,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
             <button type="button" className="btn btn-secondary" onClick={() => setStep(1)}>
               ← Back
             </button>
-            <button type="submit" className="btn btn-primary" disabled={publishing}>
+            <button type="submit" className="btn btn-cta-xl" disabled={publishing}>
               {publishing ? "Publishing link…" : "Publish video link →"}
             </button>
           </div>
@@ -719,7 +890,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
                 Open review page ↗
               </Link>
               <button type="button" className="btn btn-sm btn-secondary" onClick={resetWizard}>
-                + Create another link
+                + Add another video
               </button>
             </div>
           </div>
@@ -728,8 +899,13 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
             <div className="summary-box">
               <strong>Fund your USDC commenter bounty escrow (ETH or Solana USDC)</strong>
               <p className="muted" style={{ margin: "0.25rem 0 0.5rem", fontSize: "0.86rem" }}>
-                Fund on-chain now to display a verified <strong>Funded</strong> badge on your link,
-                or share the link immediately and fund later.
+                Total escrow: <strong>${(published.bounty.amountCents / 100).toFixed(2)} USDC</strong>{" "}
+                · Net to commenters:{" "}
+                <strong>
+                  ${((published.bounty.netPoolCents ?? feeSplit.netPoolCents) / 100).toFixed(2)} USDC
+                </strong>{" "}
+                ({PLATFORM_FEE_PERCENT}% platform fee). Fund now or share the link immediately and
+                fund later.
               </p>
               <SolanaFundButton
                 requestId={published.requestId}

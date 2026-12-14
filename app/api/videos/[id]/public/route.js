@@ -9,6 +9,7 @@ import { getVideoById } from "@/lib/db/repositories";
 import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildProtocolEmbedSrc } from "@/lib/commentProtocol/embed";
+import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
 
 async function listRequestsForVideo(videoId) {
   if (hasDatabase()) {
@@ -76,10 +77,17 @@ export async function GET(req, context) {
   for (const r of visibleRequests) {
     const rawBounty = await getLatestBountyForRequest(r.id);
     if (rawBounty) {
+      const feeSplit = computeBountyFeeSplit(
+        rawBounty.amount_cents,
+        Number(rawBounty.platform_fee_bps ?? PLATFORM_FEE_BPS),
+      );
       activeBounty = {
         id: rawBounty.id,
         reviewRequestId: r.id,
         amount_cents: rawBounty.amount_cents,
+        platform_fee_bps: feeSplit.feeBps,
+        platform_fee_cents: feeSplit.feeCents,
+        net_pool_cents: feeSplit.netPoolCents,
         min_top_percentile: rawBounty.min_top_percentile,
         status: rawBounty.status,
         asset: rawBounty.asset || "USDC",

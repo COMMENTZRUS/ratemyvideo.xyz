@@ -7,6 +7,7 @@ import { getKycStatus, getLatestBountyForRequest } from "@/lib/db/settlementRepo
 import { buildEscrowFundingParams } from "@/lib/solana/transfers.js";
 import { solanaConfigured } from "@/lib/solana/config.js";
 import { buildDualChainUsdcEscrowInfo } from "@/lib/usdc/escrow.js";
+import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
 
 export async function GET(req) {
   const session = await getSession();
@@ -50,10 +51,18 @@ export async function GET(req) {
   const anyRailConfigured =
     dualChain.solanaUsdc.configured || dualChain.evmUsdc.configured || solanaConfigured();
 
+  const feeSplit = computeBountyFeeSplit(
+    bounty.amount_cents,
+    Number(bounty.platform_fee_bps ?? PLATFORM_FEE_BPS),
+  );
+
   const common = {
     hasBounty: true,
     bountyStatus: bounty.status,
     amountCents: bounty.amount_cents,
+    platformFeeBps: feeSplit.feeBps,
+    platformFeeCents: feeSplit.feeCents,
+    netPoolCents: feeSplit.netPoolCents,
     minTopPercentile: bounty.min_top_percentile || 20,
     asset: bountyAsset,
     chainFamily: bountyFamily,

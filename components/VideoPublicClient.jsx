@@ -160,10 +160,15 @@ export function VideoPublicClient({ videoId }) {
         {data.bounty ? (
           <div className="summary-box" style={{ marginBottom: "0.85rem" }}>
             <strong>
-              Commenter Bounty: ${(Number(data.bounty.amount_cents || 0) / 100).toFixed(2)}{" "}
-              {data.bounty.asset || "USDC"}
+              Commenter Bounty: $
+              {(
+                Number(data.bounty.net_pool_cents ?? data.bounty.amount_cents ?? 0) / 100
+              ).toFixed(2)}{" "}
+              {data.bounty.asset || "USDC"} payout pool
             </strong>{" "}
-            · {formatBountyRail(data.bounty)} · Split among top{" "}
+            (${(Number(data.bounty.amount_cents || 0) / 100).toFixed(2)} gross ·{" "}
+            {((Number(data.bounty.platform_fee_bps ?? 350)) / 100).toFixed(1)}% platform fee) ·{" "}
+            {formatBountyRail(data.bounty)} · Split among top{" "}
             <strong>{data.bounty.min_top_percentile || 20}%</strong> of commenters{" "}
             <span className={data.bounty.status === "funded" ? "badge badge--ok" : "badge badge--muted"}>
               {data.bounty.status}
