@@ -522,14 +522,21 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
   }
 
   const usdAmount = (Number(escrow.amountCents || 0) / 100).toFixed(2);
+  const feePct = ((Number(escrow.platformFeeBps ?? 350)) / 100).toFixed(1);
+  const netUsd = (
+    Number(
+      escrow.netPoolCents ??
+        Math.max(0, Number(escrow.amountCents || 0) - Math.round((Number(escrow.amountCents || 0) * 350) / 10_000)),
+    ) / 100
+  ).toFixed(2);
   const solUsdcReady = Boolean(escrow.solanaUsdc?.configured);
   const evmUsdcReady = Boolean(escrow.evmUsdc?.configured);
 
   return (
     <div style={{ marginTop: "0.6rem" }}>
       <p className="muted" style={{ margin: "0 0 0.5rem" }}>
-        Bounty pool: <strong>${usdAmount} USDC</strong> · Top{" "}
-        <strong>{escrow.minTopPercentile || 20}%</strong> of commenters
+        Bounty escrow: <strong>${usdAmount} USDC</strong> (<strong>${netUsd} USDC</strong> net to
+        top <strong>{escrow.minTopPercentile || 20}%</strong> commenters · {feePct}% platform fee)
         {escrow.termsNote ? ` · ${escrow.termsNote}` : ""}
       </p>
 

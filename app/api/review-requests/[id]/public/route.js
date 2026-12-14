@@ -9,6 +9,7 @@ import {
 } from "@/lib/db/repositories";
 import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target.js";
+import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
 
 export async function GET(req, context) {
   if (!checkRateLimit(rateLimitKey(req, "rmv_req_public"), 120, 60_000)) {
@@ -34,10 +35,19 @@ export async function GET(req, context) {
 
   const reviews = (await listPublicReviewsForRequest(id)) || [];
   const rawBounty = await getLatestBountyForRequest(id);
+  const feeSplit = rawBounty
+    ? computeBountyFeeSplit(
+        rawBounty.amount_cents,
+        Number(rawBounty.platform_fee_bps ?? PLATFORM_FEE_BPS),
+      )
+    : null;
   const bounty = rawBounty
     ? {
         id: rawBounty.id,
         amount_cents: rawBounty.amount_cents,
+        platform_fee_bps: feeSplit.feeBps,
+        platform_fee_cents: feeSplit.feeCents,
+        net_pool_cents: feeSplit.netPoolCents,
         min_top_percentile: rawBounty.min_top_percentile,
         status: rawBounty.status,
         asset: rawBounty.asset || "USDC",

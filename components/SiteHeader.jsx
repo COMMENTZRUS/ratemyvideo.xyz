@@ -29,6 +29,9 @@ export function SiteHeader({ rightSlot = null }) {
             </Link>
           );
         })}
+        <Link href="/dashboard?new=1" className="btn btn-sm btn-cta-xl" style={{ padding: "0.42rem 0.9rem", fontSize: "0.82rem" }}>
+          + Add New Video
+        </Link>
         {rightSlot}
       </div>
     </nav>

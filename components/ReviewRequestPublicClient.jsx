@@ -99,8 +99,11 @@ export function ReviewRequestPublicClient({ requestId }) {
               </span>
               {data.bounty ? (
                 <span className="badge badge--warn">
-                  Bounty ${(Number(data.bounty.amount_cents || 0) / 100).toFixed(2)}{" "}
-                  {data.bounty.asset || "USDC"} · Top {data.bounty.min_top_percentile || 20}% (
+                  Bounty $
+                  {(
+                    Number(data.bounty.net_pool_cents ?? data.bounty.amount_cents ?? 0) / 100
+                  ).toFixed(2)}{" "}
+                  {data.bounty.asset || "USDC"} net · Top {data.bounty.min_top_percentile || 20}% (
                   {data.bounty.status})
                 </span>
               ) : null}

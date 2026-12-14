@@ -10,17 +10,15 @@ export function LandingPage({ hasPrivy }) {
       <SiteHeader />
 
       <header className="hero section">
-        <h1>test videos before you publish.</h1>
+        <p className="eyebrow">1. upload video · 2. set ETH or Solana USDC bounty · 3. share link</p>
+        <h1>upload a video. reward the sharpest feedback.</h1>
         <p className="lede">
-          A faster, structured feedback loop for creators and brands. Upload your cut, collect weighted notes on hook
-          and pacing, compare A/B variants, and reward top reviewers.
+          Built for video creators. Drop your cut, set an Ethereum or Solana USDC bounty for top commenters (3.5%
+          platform fee), and publish a ready-to-share link with Comment Protocol comments automatically embedded.
         </p>
-        <p className="muted" style={{ marginTop: "-0.35rem", marginBottom: "0.9rem" }}>
-          built for ad creatives, short-form teams, trailer editors, and founders shipping video weekly
-        </p>
-        <div className="cta-row">
-          <Link className="btn btn-primary" href="/dashboard">
-            Publish video link
+        <div className="cta-row" style={{ marginTop: "0.85rem" }}>
+          <Link className="btn btn-cta-xl" href="/dashboard?new=1">
+            + Add New Video
           </Link>
           <Link className="btn btn-secondary" href="/discover">
             Browse discover
