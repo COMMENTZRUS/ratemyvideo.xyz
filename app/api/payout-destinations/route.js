@@ -42,7 +42,7 @@ const destinationSchema = z
         path: ["address"],
         message:
           family === "solana"
-            ? "Valid Solana base58 public key required"
+            ? "Valid claimable Solana wallet required (executable program IDs rejected)"
             : "Valid non-zero EVM address required",
       });
     }
@@ -77,13 +77,6 @@ const destinationSchema = z
       }
     }
   });
-
-function getPayoutsServiceConfig() {
-  return {
-    baseUrl: String(process.env.STREAMY_PAYOUTS_API_URL || "").trim().replace(/\/+$/, ""),
-    apiKey: String(process.env.STREAMY_SERVICE_API_KEY || "").trim(),
-  };
-}
 
 export async function GET(req) {
   const session = await getSession();
@@ -210,36 +203,5 @@ export async function POST(req) {
     else db.payoutDestinations.push(record);
   }
 
-  // Optional sync to shared Streamy Payouts service when configured
-  const { baseUrl, apiKey } = getPayoutsServiceConfig();
-  let syncedToPayouts = false;
-  if (baseUrl) {
-    try {
-      const res = await fetch(
-        `${baseUrl}/channels/${encodeURIComponent(`rmv_${session.userId}`)}/payout-destination`,
-        {
-          method: "PUT",
-          headers: {
-            "content-type": "application/json",
-            ...(apiKey ? { "x-streamy-key": apiKey } : {}),
-          },
-          signal: AbortSignal.timeout(8_000),
-          body: JSON.stringify({
-            chainFamily: record.chainFamily,
-            network: record.network || undefined,
-            destinationType: record.destinationType,
-            address: record.address,
-            chainId: record.chainId ?? undefined,
-            tokenAddress: record.tokenAddress,
-            collaborators: record.collaborators,
-          }),
-        },
-      );
-      syncedToPayouts = res.ok;
-    } catch {
-      syncedToPayouts = false;
-    }
-  }
-
-  return NextResponse.json({ ok: true, destination: record, syncedToPayouts });
+  return NextResponse.json({ ok: true, destination: record });
 }

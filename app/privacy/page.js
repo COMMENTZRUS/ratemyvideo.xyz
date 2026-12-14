@@ -12,7 +12,7 @@ export default function PrivacyPage() {
       <section className="card">
         <h1>Privacy Policy</h1>
         <p>
-          RateMyVideo.xyz stores only the account details, uploaded video metadata, and review submissions required to
+          RateMy.video stores only the account details, uploaded video metadata, and review submissions required to
           operate the feedback studio. Authentication is handled through Privy, media storage through Vercel Blob, and
           optional public feedback threads through Comment Protocol.
         </p>
