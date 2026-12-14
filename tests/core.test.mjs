@@ -45,6 +45,18 @@ import {
   isValidSolanaAddress,
 } from "../lib/revenue/splitter.js";
 import { extractProofCommitment } from "../lib/onchain/reviewAttestation.js";
+import {
+  ERC20_TRANSFER_TOPIC,
+  centsToMicroUsdc,
+  computeSplTokenDelta,
+  createAssociatedTokenAccountIdempotentInstruction,
+  createSplTransferCheckedInstruction,
+  deriveAssociatedTokenAddress,
+  encodeErc20BalanceOfCall,
+  encodeErc20TransferCall,
+  formatMicroUsdc,
+  parseErc20TransferLogs,
+} from "../lib/usdc/escrow.js";
 
 describe("Auth & Session hardening", () => {
   it("signs, verifies, and rejects tampered or expired tokens", () => {
@@ -84,6 +96,10 @@ describe("Database schema DDL order", () => {
     const createPayouts = schemaSql.indexOf("create table if not exists rmv_payout_destinations");
     const alterPayouts = schemaSql.indexOf("alter table rmv_payout_destinations");
     assert.ok(createPayouts > -1 && alterPayouts > createPayouts);
+
+    const createBounties = schemaSql.indexOf("create table if not exists rmv_bounties");
+    const alterBounties = schemaSql.indexOf("alter table rmv_bounties");
+    assert.ok(createBounties > -1 && alterBounties > createBounties);
   });
 });
 
@@ -210,7 +226,7 @@ describe("RMV helpers & sanitization", () => {
 
   it("anchors Comment Protocol thread target to canonical origin and safely flattens sparse nodes", () => {
     const t = reviewRequestThreadTarget("req_abc");
-    assert.equal(t.id, "https://ratemyvideo.xyz/review-requests/req_abc");
+    assert.equal(t.id, "https://ratemy.video/review-requests/req_abc");
     const flat = flattenProtocolRoots([{ id: "c1", body: "hello", score: 2 }]);
     assert.equal(flat[0].author, "anonymous");
     assert.deepEqual(flat[0].replies, []);
@@ -352,11 +368,11 @@ describe("Comment Protocol developer embed builder & video link targets", () => 
   it("anchors shareable video link pages to canonical /videos/[id] URLs", () => {
     const t = videoThreadTarget("vid_abc123");
     assert.equal(t.type, "url");
-    assert.equal(t.id, "https://ratemyvideo.xyz/videos/vid_abc123");
+    assert.equal(t.id, "https://ratemy.video/videos/vid_abc123");
   });
 
   it("builds exact /embed/protocol and /embed/{domain} iframe URLs and embed.js snippets", () => {
-    const targetUrl = "https://ratemyvideo.xyz/videos/vid_abc123?utm_source=twitter";
+    const targetUrl = "https://ratemy.video/videos/vid_abc123?utm_source=twitter";
     const protoSrc = buildProtocolEmbedSrc({
       targetUrl,
       appId: "ratemyvideo",
@@ -366,21 +382,21 @@ describe("Comment Protocol developer embed builder & video link targets", () => 
     const parsedProto = new URL(protoSrc);
     assert.equal(parsedProto.origin, "https://www.commentprotocol.com");
     assert.equal(parsedProto.pathname, "/embed/protocol");
-    assert.equal(parsedProto.searchParams.get("url"), "https://ratemyvideo.xyz/videos/vid_abc123");
+    assert.equal(parsedProto.searchParams.get("url"), "https://ratemy.video/videos/vid_abc123");
     assert.equal(parsedProto.searchParams.get("appId"), "ratemyvideo");
     assert.equal(parsedProto.searchParams.get("theme"), "light");
     assert.equal(parsedProto.searchParams.get("embedId"), "cp_rmv_1");
 
     const domainSrc = buildDomainEmbedSrc({
-      domain: "www.ratemyvideo.xyz",
+      domain: "www.ratemy.video",
       targetUrl,
       theme: "dark",
       embedId: "cp_rmv_2",
     });
     const parsedDomain = new URL(domainSrc);
-    assert.equal(parsedDomain.pathname, "/embed/ratemyvideo.xyz");
+    assert.equal(parsedDomain.pathname, "/embed/ratemy.video");
     assert.equal(parsedDomain.searchParams.get("theme"), "dark");
-    assert.equal(parsedDomain.searchParams.get("url"), "https://ratemyvideo.xyz/videos/vid_abc123");
+    assert.equal(parsedDomain.searchParams.get("url"), "https://ratemy.video/videos/vid_abc123");
 
     const scriptProto = buildEmbedScriptSnippet({
       mode: "protocol",
@@ -390,23 +406,23 @@ describe("Comment Protocol developer embed builder & video link targets", () => 
     });
     assert.ok(scriptProto.includes('src="https://www.commentprotocol.com/embed.js"'));
     assert.ok(scriptProto.includes('data-mode="protocol"'));
-    assert.ok(scriptProto.includes('data-url="https://ratemyvideo.xyz/videos/vid_abc123"'));
+    assert.ok(scriptProto.includes('data-url="https://ratemy.video/videos/vid_abc123"'));
     assert.ok(scriptProto.includes('data-app="ratemyvideo"'));
     assert.ok(scriptProto.includes('data-height="480"'));
 
     const scriptDomain = buildEmbedScriptSnippet({
       mode: "domain",
-      domain: "ratemyvideo.xyz",
+      domain: "ratemy.video",
       targetUrl,
       theme: "dark",
     });
-    assert.ok(scriptDomain.includes('data-domain="ratemyvideo.xyz"'));
+    assert.ok(scriptDomain.includes('data-domain="ratemy.video"'));
     assert.ok(scriptDomain.includes('data-theme="dark"'));
 
     const openHref = buildOpenThreadHref(targetUrl);
     assert.equal(
       openHref,
-      "https://www.commentprotocol.com/thread/ratemyvideo.xyz?url=https%3A%2F%2Fratemyvideo.xyz%2Fvideos%2Fvid_abc123",
+      "https://www.commentprotocol.com/thread/ratemy.video?url=https%3A%2F%2Fratemy.video%2Fvideos%2Fvid_abc123",
     );
   });
 
@@ -419,5 +435,86 @@ describe("Comment Protocol developer embed builder & video link targets", () => 
     assert.equal(isTrustedEmbedMessageOrigin("https://commentprotocol.com"), true);
     assert.equal(isTrustedEmbedMessageOrigin("https://evil.example"), false);
     assert.equal(isTrustedEmbedMessageOrigin(""), false);
+  });
+});
+
+describe("Dual-chain ETH & Solana USDC bounty escrow", () => {
+  const fromEvm = "0x1111111111111111111111111111111111111111";
+  const toEvm = "0x2222222222222222222222222222222222222222";
+  const usdcEvm = EVM_CHAIN_CONFIG[8453].usdcAddress;
+  const solMint = SOLANA_NETWORK_CONFIG.devnet.usdcMint;
+  const solOwner = "11111111111111111111111111111111";
+
+  it("converts USD cents to 6-decimal micro-USDC accurately", () => {
+    assert.equal(centsToMicroUsdc(2500), 25_000_000n);
+    assert.equal(centsToMicroUsdc(100), 1_000_000n);
+    assert.equal(centsToMicroUsdc(0), 0n);
+    assert.equal(centsToMicroUsdc(-50), 0n);
+    assert.equal(formatMicroUsdc(25_000_000n), "25.00 USDC");
+  });
+
+  it("encodes ERC20 balanceOf / transfer calldata and verifies ERC20 Transfer logs", () => {
+    const bal = encodeErc20BalanceOfCall(fromEvm);
+    assert.ok(bal.startsWith("0x70a08231"));
+    assert.equal(bal.length, 10 + 64);
+
+    const xfer = encodeErc20TransferCall(toEvm, 25_000_000n);
+    assert.ok(xfer.startsWith("0xa9059cbb"));
+    assert.equal(xfer.length, 10 + 64 + 64);
+
+    const fromTopic = `0x${fromEvm.slice(2).padStart(64, "0")}`;
+    const toTopic = `0x${toEvm.slice(2).padStart(64, "0")}`;
+    const total = parseErc20TransferLogs({
+      tokenAddress: usdcEvm,
+      fromWallet: fromEvm,
+      toTreasury: toEvm,
+      logs: [
+        // Matching transfer of 25 USDC (0x17d7840 = 25,000,000)
+        { address: usdcEvm, topics: [ERC20_TRANSFER_TOPIC, fromTopic, toTopic], data: "0x017d7840" },
+        // Unrelated token contract (must be ignored)
+        {
+          address: "0x9999999999999999999999999999999999999999",
+          topics: [ERC20_TRANSFER_TOPIC, fromTopic, toTopic],
+          data: "0x05f5e100",
+        },
+      ],
+    });
+    assert.equal(total, 25_000_000n);
+  });
+
+  it("derives SPL ATA, builds CreateIdempotent + TransferChecked instructions, and computes token deltas", () => {
+    const ata = deriveAssociatedTokenAddress(solOwner, solMint);
+    assert.equal(isValidSolanaAddress(ata.toBase58()), true);
+
+    const createIx = createAssociatedTokenAccountIdempotentInstruction({
+      payer: solOwner,
+      ata,
+      owner: solOwner,
+      mint: solMint,
+    });
+    assert.equal(createIx.keys.length, 6);
+    assert.equal(createIx.data[0], 1);
+
+    const xferIx = createSplTransferCheckedInstruction({
+      sourceAta: ata,
+      mint: solMint,
+      destinationAta: ata,
+      owner: solOwner,
+      amountMicroUsdc: 25_000_000n,
+    });
+    assert.equal(xferIx.keys.length, 4);
+    assert.equal(xferIx.data.length, 10);
+    assert.equal(xferIx.data[0], 12);
+    assert.equal(xferIx.data[9], 6);
+    const dv = new DataView(xferIx.data.buffer, xferIx.data.byteOffset, xferIx.data.byteLength);
+    assert.equal(dv.getBigUint64(1, true), 25_000_000n);
+
+    const delta = computeSplTokenDelta({
+      owner: "TreasuryPubkey111",
+      mint: solMint,
+      preTokenBalances: [{ owner: "TreasuryPubkey111", mint: solMint, uiTokenAmount: { amount: "1000000" } }],
+      postTokenBalances: [{ owner: "TreasuryPubkey111", mint: solMint, uiTokenAmount: { amount: "26000000" } }],
+    });
+    assert.equal(delta, 25_000_000n);
   });
 });

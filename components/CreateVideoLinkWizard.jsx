@@ -1,0 +1,769 @@
+"use client";
+
+import { useRef, useState } from "react";
+import Link from "next/link";
+import { put } from "@vercel/blob/client";
+import { EVM_CHAIN_CONFIG, SOLANA_NETWORK_CONFIG } from "@/lib/revenue/splitter";
+import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
+import { SolanaFundButton } from "@/components/SolanaFundButton";
+import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
+import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
+
+const USDC_PRESETS = [10, 25, 50, 100];
+const TOP_PCT_PRESETS = [10, 20, 25, 50];
+
+/**
+ * Guided 3-step creator onboarding flow:
+ * 1. Upload video (or pick an uploaded video)
+ * 2. Set USDC bounty terms for commenters (Solana SPL USDC or Ethereum / Base ERC20 USDC)
+ * 3. Publish & share link (with embedded Comment Protocol comments + optional instant funding)
+ */
+export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
+  const fileInputRef = useRef(null);
+
+  const [step, setStep] = useState(1);
+
+  // Step 1: Video upload / selection
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [file, setFile] = useState(null);
+  const [reviewMode, setReviewMode] = useState("full");
+  const [hookSeconds, setHookSeconds] = useState(10);
+  const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [selectedVideo, setSelectedVideo] = useState(null);
+
+  // Step 2: USDC bounty terms for commenters
+  const [enableBounty, setEnableBounty] = useState(true);
+  const [chainFamily, setChainFamily] = useState("solana"); // "solana" | "evm"
+  const [solanaNetwork, setSolanaNetwork] = useState("devnet");
+  const [evmChainId, setEvmChainId] = useState(8453);
+  const [bountyDollars, setBountyDollars] = useState(25);
+  const [topPct, setTopPct] = useState(20);
+  const [reviewerTarget, setReviewerTarget] = useState(10);
+  const [termsNote, setTermsNote] = useState("");
+  const [publishing, setPublishing] = useState(false);
+
+  // Step 3: Published share card
+  const [published, setPublished] = useState(null);
+  const [copiedKey, setCopiedKey] = useState("");
+  const [bountyRefreshKey, setBountyRefreshKey] = useState(0);
+
+  async function copyUrl(key, url) {
+    if (!url || typeof navigator === "undefined" || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedKey(key);
+      flash?.("ok", "Share link copied to clipboard.");
+      window.setTimeout(() => setCopiedKey((c) => (c === key ? "" : c)), 1800);
+    } catch {
+      flash?.("error", "Could not copy link.");
+    }
+  }
+
+  async function handleStep1Upload(e) {
+    e.preventDefault();
+    if (!title.trim()) {
+      flash?.("error", "Enter a title for your video.");
+      return;
+    }
+    if (!file) {
+      flash?.("error", "Choose a video file (.mp4, .webm, .mov, or .mkv).");
+      return;
+    }
+
+    setUploading(true);
+    flash?.("", "");
+    try {
+      const signRes = await fetch("/api/uploads/sign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ filename: file.name, sizeBytes: file.size }),
+      });
+      const signJson = await signRes.json().catch(() => ({}));
+      if (!signRes.ok) {
+        throw new Error(signJson.error || "Could not prepare upload");
+      }
+
+      if (signJson.provider !== "vercel-blob" || !signJson.clientToken) {
+        throw new Error(signJson.note || "Video storage is not configured in this environment.");
+      }
+
+      setUploadPct(1);
+      const uploaded = await put(signJson.storageKey, file, {
+        access: "public",
+        token: signJson.clientToken,
+        onUploadProgress: (evt) => {
+          if (evt?.percentage != null) {
+            setUploadPct(Math.min(100, Math.round(evt.percentage)));
+          }
+        },
+      });
+      setUploadPct(100);
+
+      const vRes = await fetch("/api/videos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          storageKey: signJson.storageKey,
+          blobUrl: uploaded.url,
+          title: title.trim(),
+          description: description.trim(),
+          filename: file.name,
+          mimeType: file.type || "video/mp4",
+        }),
+      });
+      const vJson = await vRes.json().catch(() => ({}));
+      if (!vRes.ok || !vJson.video) {
+        throw new Error(vJson.error || "Failed to save video metadata");
+      }
+
+      setSelectedVideo(vJson.video);
+      setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      onPublished?.();
+      flash?.("ok", "Video uploaded! Now set your USDC bounty terms.");
+      setStep(2);
+    } catch (err) {
+      flash?.("error", err?.message || "Upload failed");
+    } finally {
+      setUploading(false);
+      setUploadPct(0);
+    }
+  }
+
+  function handleSelectExisting(videoId) {
+    const found = videos.find((v) => v.id === videoId);
+    if (!found) return;
+    setSelectedVideo(found);
+    setTitle(found.title || "");
+    setDescription(found.description || "");
+    setStep(2);
+  }
+
+  async function handlePublishLink(e) {
+    e.preventDefault();
+    if (!selectedVideo?.id) {
+      flash?.("error", "Upload or select a video first.");
+      setStep(1);
+      return;
+    }
+
+    const amountCents = Math.round(Number(bountyDollars || 0) * 100);
+    if (enableBounty && (!Number.isFinite(amountCents) || amountCents < 100)) {
+      flash?.("error", "Minimum USDC bounty pool is $1.00.");
+      return;
+    }
+
+    setPublishing(true);
+    flash?.("", "");
+    try {
+      // 1. Make video public so /videos/[id] is immediately shareable
+      const pubRes = await fetch(`/api/videos/${encodeURIComponent(selectedVideo.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ isPublic: true }),
+      });
+      if (!pubRes.ok) {
+        const j = await pubRes.json().catch(() => ({}));
+        throw new Error(j.error || "Could not publish video link");
+      }
+
+      // 2. Create review request linked to the video
+      const reqRes = await fetch("/api/review-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          videoId: selectedVideo.id,
+          goals: description.trim() || termsNote.trim(),
+          reviewerTarget: Math.max(1, Math.min(500, Number(reviewerTarget) || 10)),
+          templateSlug: "general",
+          reviewMode,
+          hookSeconds: Number(hookSeconds) || 10,
+        }),
+      });
+      const reqJson = await reqRes.json().catch(() => ({}));
+      if (!reqRes.ok || !reqJson.request?.id) {
+        throw new Error(reqJson.error || "Could not create review link");
+      }
+
+      const requestId = reqJson.request.id;
+      let bountyResult = null;
+
+      // 3. Attach dual-chain ETH / SOL USDC bounty terms
+      if (enableBounty) {
+        const tokenAddress =
+          chainFamily === "evm"
+            ? EVM_CHAIN_CONFIG[Number(evmChainId)]?.usdcAddress || ""
+            : SOLANA_NETWORK_CONFIG[solanaNetwork]?.usdcMint || "";
+
+        const btyRes = await fetch(
+          `/api/review-requests/${encodeURIComponent(requestId)}/bounty`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({
+              amountCents,
+              minTopPercentile: Math.min(100, Math.max(1, Number(topPct) || 20)),
+              asset: "USDC",
+              chainFamily,
+              network: chainFamily === "solana" ? solanaNetwork : undefined,
+              chainId: chainFamily === "evm" ? Number(evmChainId) : undefined,
+              tokenAddress,
+              termsNote: termsNote.trim(),
+            }),
+          },
+        );
+        const btyJson = await btyRes.json().catch(() => ({}));
+        if (!btyRes.ok) {
+          throw new Error(btyJson.error || "Could not save USDC bounty terms");
+        }
+        bountyResult = btyJson;
+      }
+
+      const videoShareUrl = videoThreadTarget(selectedVideo.id).id;
+      const reviewShareUrl = reviewRequestThreadTarget(requestId).id;
+
+      setPublished({
+        video: { ...selectedVideo, is_public: true, isPublic: true },
+        requestId,
+        bounty: bountyResult,
+        videoShareUrl,
+        reviewShareUrl,
+      });
+      setBountyRefreshKey((k) => k + 1);
+      onPublished?.();
+      flash?.("ok", "Video link published with Comment Protocol comments ready to share!");
+      setStep(3);
+    } catch (err) {
+      flash?.("error", err?.message || "Failed to publish video link.");
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  function resetWizard() {
+    setStep(1);
+    setTitle("");
+    setDescription("");
+    setFile(null);
+    setSelectedVideo(null);
+    setPublished(null);
+    setTermsNote("");
+  }
+
+  const railSummary =
+    chainFamily === "evm"
+      ? `${EVM_CHAIN_CONFIG[Number(evmChainId)]?.name || "EVM"} ERC20 USDC`
+      : `Solana SPL USDC (${solanaNetwork === "mainnet-beta" ? "Mainnet" : "Devnet"})`;
+
+  return (
+    <section className="panel" style={{ marginBottom: 0 }}>
+      <div className="item-card__head" style={{ marginBottom: "0.75rem" }}>
+        <div>
+          <h2 style={{ marginBottom: "0.2rem" }}>Publish a shareable video link</h2>
+          <p className="muted" style={{ margin: 0 }}>
+            3 quick steps: upload your video, set ETH or Solana USDC bounty terms for commenters,
+            and get a ready-to-share link with Comment Protocol comments embedded.
+          </p>
+        </div>
+      </div>
+
+      {/* 3-Step Progress Bar */}
+      <div
+        role="list"
+        aria-label="Publish steps"
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+          gap: "0.5rem",
+          marginBottom: "1rem",
+        }}
+      >
+        {[
+          { n: 1, label: "1. Upload video" },
+          { n: 2, label: "2. Set USDC bounty terms" },
+          { n: 3, label: "3. Publish & share link" },
+        ].map((s) => {
+          const isActive = step === s.n;
+          const isDone = step > s.n;
+          return (
+            <button
+              key={s.n}
+              type="button"
+              role="listitem"
+              disabled={s.n === 2 && !selectedVideo || s.n === 3 && !published}
+              onClick={() => {
+                if (s.n === 1) setStep(1);
+                if (s.n === 2 && selectedVideo) setStep(2);
+                if (s.n === 3 && published) setStep(3);
+              }}
+              style={{
+                textAlign: "left",
+                padding: "0.55rem 0.75rem",
+                borderRadius: 10,
+                border: isActive
+                  ? "2px solid #1b6d96"
+                  : isDone
+                    ? "1px solid rgba(25, 135, 84, 0.45)"
+                    : "1px solid rgba(112, 155, 180, 0.3)",
+                background: isActive
+                  ? "rgba(27, 109, 150, 0.1)"
+                  : isDone
+                    ? "rgba(25, 135, 84, 0.08)"
+                    : "rgba(255, 255, 255, 0.65)",
+                fontWeight: isActive || isDone ? 700 : 500,
+                fontSize: "0.86rem",
+                cursor:
+                  s.n === 1 || (s.n === 2 && selectedVideo) || (s.n === 3 && published)
+                    ? "pointer"
+                    : "default",
+                opacity:
+                  s.n === 1 || (s.n === 2 && selectedVideo) || (s.n === 3 && published) ? 1 : 0.6,
+              }}
+            >
+              {isDone ? "✓ " : ""}
+              {s.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* STEP 1: UPLOAD VIDEO */}
+      {step === 1 ? (
+        <div>
+          <form onSubmit={handleStep1Upload}>
+            <div className="grid-2">
+              <div className="field">
+                <label htmlFor="wiz-title">Video title</label>
+                <input
+                  id="wiz-title"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Launch Trailer Cut A — 30s"
+                  required
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="wiz-file">Video file (.mp4, .webm, .mov, .mkv)</label>
+                <input
+                  ref={fileInputRef}
+                  id="wiz-file"
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,.mkv"
+                  onChange={(e) => setFile(e.target.files?.[0] || null)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label htmlFor="wiz-prompt">What should commenters focus on? (optional)</label>
+              <textarea
+                id="wiz-prompt"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="e.g. Does the first 5 seconds hook you? Where does pacing drag?"
+              />
+            </div>
+
+            <div className="grid-2">
+              <div className="field">
+                <label>Playback mode</label>
+                <div className="radio-row">
+                  <label className="radio-option">
+                    <input
+                      type="radio"
+                      name="wizMode"
+                      checked={reviewMode === "full"}
+                      onChange={() => setReviewMode("full")}
+                    />
+                    Full video
+                  </label>
+                  <label className="radio-option">
+                    <input
+                      type="radio"
+                      name="wizMode"
+                      checked={reviewMode === "hook"}
+                      onChange={() => setReviewMode("hook")}
+                    />
+                    Hook only ({hookSeconds}s)
+                  </label>
+                </div>
+              </div>
+              {reviewMode === "hook" ? (
+                <div className="field">
+                  <label htmlFor="wiz-hook">Hook length (seconds)</label>
+                  <input
+                    id="wiz-hook"
+                    type="number"
+                    min={3}
+                    max={120}
+                    value={hookSeconds}
+                    onChange={(e) => setHookSeconds(Number(e.target.value))}
+                  />
+                </div>
+              ) : null}
+            </div>
+
+            <div className="cta-row">
+              <button type="submit" className="btn btn-primary" disabled={uploading}>
+                {uploading
+                  ? uploadPct > 0
+                    ? `Uploading (${uploadPct}%)…`
+                    : "Uploading…"
+                  : "Upload & continue to USDC terms →"}
+              </button>
+            </div>
+
+            {uploading && uploadPct > 0 ? (
+              <div
+                role="progressbar"
+                aria-valuenow={uploadPct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                style={{
+                  marginTop: "0.55rem",
+                  height: 8,
+                  borderRadius: 999,
+                  background: "rgba(112, 155, 180, 0.25)",
+                  overflow: "hidden",
+                  maxWidth: 360,
+                }}
+              >
+                <div
+                  style={{
+                    width: `${uploadPct}%`,
+                    height: "100%",
+                    background: "#1b6d96",
+                    transition: "width 0.15s ease",
+                  }}
+                />
+              </div>
+            ) : null}
+          </form>
+
+          {videos.length > 0 ? (
+            <div
+              style={{
+                marginTop: "1rem",
+                paddingTop: "0.85rem",
+                borderTop: "1px dashed rgba(112, 155, 180, 0.35)",
+              }}
+            >
+              <div className="field" style={{ maxWidth: 420, marginBottom: 0 }}>
+                <label htmlFor="wiz-existing">Or use an already-uploaded video</label>
+                <select
+                  id="wiz-existing"
+                  defaultValue=""
+                  onChange={(e) => {
+                    if (e.target.value) handleSelectExisting(e.target.value);
+                  }}
+                >
+                  <option value="">Choose from your uploaded videos…</option>
+                  {videos.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* STEP 2: SET USDC BOUNTY TERMS FOR COMMENTERS */}
+      {step === 2 && selectedVideo ? (
+        <form onSubmit={handlePublishLink}>
+          <div className="summary-box" style={{ marginBottom: "0.9rem" }}>
+            <strong>Selected video:</strong> {selectedVideo.title}{" "}
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              style={{ marginLeft: 8 }}
+              onClick={() => setStep(1)}
+            >
+              Change video
+            </button>
+          </div>
+
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              fontWeight: 600,
+              marginBottom: "0.85rem",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={enableBounty}
+              onChange={(e) => setEnableBounty(e.target.checked)}
+            />
+            Reward top commenters with a USDC bounty pool
+          </label>
+
+          {enableBounty ? (
+            <>
+              <div className="field">
+                <label>USDC settlement rail (supports both ETH &amp; Solana USDC)</label>
+                <div className="cta-row">
+                  <button
+                    type="button"
+                    className={chainFamily === "solana" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
+                    onClick={() => setChainFamily("solana")}
+                  >
+                    Solana SPL USDC
+                  </button>
+                  <button
+                    type="button"
+                    className={chainFamily === "evm" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
+                    onClick={() => setChainFamily("evm")}
+                  >
+                    Ethereum / Base ERC20 USDC
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid-2">
+                {chainFamily === "solana" ? (
+                  <div className="field">
+                    <label htmlFor="wiz-sol-net">Solana cluster</label>
+                    <select
+                      id="wiz-sol-net"
+                      value={solanaNetwork}
+                      onChange={(e) => setSolanaNetwork(e.target.value)}
+                    >
+                      <option value="devnet">Solana Devnet (SPL USDC)</option>
+                      <option value="mainnet-beta">Solana Mainnet-Beta (SPL USDC)</option>
+                    </select>
+                  </div>
+                ) : (
+                  <div className="field">
+                    <label htmlFor="wiz-evm-chain">Ethereum / Base network</label>
+                    <select
+                      id="wiz-evm-chain"
+                      value={evmChainId}
+                      onChange={(e) => setEvmChainId(Number(e.target.value))}
+                    >
+                      <option value={1}>Ethereum Mainnet (ERC20 USDC)</option>
+                      <option value={8453}>Base Mainnet (ERC20 USDC)</option>
+                      <option value={11155111}>Ethereum Sepolia (Testnet USDC)</option>
+                      <option value={84532}>Base Sepolia (Testnet USDC)</option>
+                    </select>
+                  </div>
+                )}
+
+                <div className="field">
+                  <label htmlFor="wiz-usdc">Bounty pool (USDC)</label>
+                  <div className="cta-row" style={{ marginBottom: "0.4rem" }}>
+                    {USDC_PRESETS.map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        className={
+                          Number(bountyDollars) === amt
+                            ? "btn btn-sm btn-primary"
+                            : "btn btn-sm btn-secondary"
+                        }
+                        onClick={() => setBountyDollars(amt)}
+                      >
+                        ${amt}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    id="wiz-usdc"
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={bountyDollars}
+                    onChange={(e) => setBountyDollars(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label htmlFor="wiz-pct">Reward top % of commenters</label>
+                  <div className="cta-row" style={{ marginBottom: "0.4rem" }}>
+                    {TOP_PCT_PRESETS.map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        className={
+                          Number(topPct) === pct ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"
+                        }
+                        onClick={() => setTopPct(pct)}
+                      >
+                        Top {pct}%
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    id="wiz-pct"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={topPct}
+                    onChange={(e) => setTopPct(Number(e.target.value))}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="wiz-target">Target commenter count</label>
+                  <input
+                    id="wiz-target"
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={reviewerTarget}
+                    onChange={(e) => setReviewerTarget(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="wiz-terms">Commenter payout terms / criteria (optional)</label>
+                <input
+                  id="wiz-terms"
+                  value={termsNote}
+                  onChange={(e) => setTermsNote(e.target.value)}
+                  placeholder="e.g. Specific timestamped notes on hook, pacing, and CTA clarity"
+                  maxLength={400}
+                />
+              </div>
+
+              <div className="summary-box" style={{ marginBottom: "0.9rem" }}>
+                <strong>Summary:</strong> Public share link with{" "}
+                <strong>${Number(bountyDollars || 0).toFixed(2)} USDC</strong> on{" "}
+                <strong>{railSummary}</strong>, split among the{" "}
+                <strong>top {topPct}%</strong> of commenters (target: {reviewerTarget}).
+              </div>
+            </>
+          ) : (
+            <p className="muted">
+              Publishing without a bounty — anyone with your link can watch and post Comment
+              Protocol comments for free.
+            </p>
+          )}
+
+          <div className="cta-row">
+            <button type="button" className="btn btn-secondary" onClick={() => setStep(1)}>
+              ← Back
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={publishing}>
+              {publishing ? "Publishing link…" : "Publish video link →"}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {/* STEP 3: PUBLISHED & READY TO SHARE */}
+      {step === 3 && published ? (
+        <div style={{ display: "grid", gap: "1rem" }}>
+          <div className="msg ok">
+            <strong>Your video link is live and ready to share!</strong> Comment Protocol comments
+            are already embedded below your video.
+          </div>
+
+          <div className="summary-box">
+            <div className="field" style={{ marginBottom: "0.6rem" }}>
+              <label htmlFor="wiz-share-url">Shareable video link</label>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                <input
+                  id="wiz-share-url"
+                  readOnly
+                  value={published.videoShareUrl}
+                  onFocus={(e) => e.target.select()}
+                  style={{ flex: "1 1 260px" }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => copyUrl("video", published.videoShareUrl)}
+                >
+                  {copiedKey === "video" ? "Copied ✓" : "Copy video link"}
+                </button>
+                <Link
+                  href={`/videos/${encodeURIComponent(published.video.id)}`}
+                  className="btn btn-secondary"
+                >
+                  Open video page ↗
+                </Link>
+              </div>
+            </div>
+
+            <div className="cta-row">
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                onClick={() => copyUrl("review", published.reviewShareUrl)}
+              >
+                {copiedKey === "review" ? "Review link copied ✓" : "Copy structured review link"}
+              </button>
+              <Link
+                href={`/review-requests/${encodeURIComponent(published.requestId)}`}
+                className="btn btn-sm btn-secondary"
+              >
+                Open review page ↗
+              </Link>
+              <button type="button" className="btn btn-sm btn-secondary" onClick={resetWizard}>
+                + Create another link
+              </button>
+            </div>
+          </div>
+
+          {published.bounty ? (
+            <div className="summary-box">
+              <strong>Fund your USDC commenter bounty escrow (ETH or Solana USDC)</strong>
+              <p className="muted" style={{ margin: "0.25rem 0 0.5rem", fontSize: "0.86rem" }}>
+                Fund on-chain now to display a verified <strong>Funded</strong> badge on your link,
+                or share the link immediately and fund later.
+              </p>
+              <SolanaFundButton
+                requestId={published.requestId}
+                refreshKey={bountyRefreshKey}
+                onFunded={() => {
+                  setBountyRefreshKey((k) => k + 1);
+                  onPublished?.();
+                }}
+                flash={flash}
+              />
+            </div>
+          ) : null}
+
+          <div>
+            <h3 style={{ fontSize: "0.95rem", marginBottom: "0.4rem" }}>Live share page preview</h3>
+            <PanoramaCreatorVideo
+              compact
+              panoramaVideoId={pickPanoramaPlaybackId(published.video)}
+              rmvVideoId={published.video.id}
+              fallbackBlobUrl={published.video.blob_url || published.video.blobUrl || ""}
+              title={published.video.title}
+              reviewMode={reviewMode}
+              hookSeconds={hookSeconds}
+            />
+            <CommentProtocolEmbed
+              targetUrl={published.videoShareUrl}
+              shareUrl={published.videoShareUrl}
+              compact
+              minHeight={380}
+              title={`Comment Protocol discussion for ${published.video.title}`}
+            />
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

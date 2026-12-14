@@ -40,6 +40,11 @@ export async function GET(req, context) {
         amount_cents: rawBounty.amount_cents,
         min_top_percentile: rawBounty.min_top_percentile,
         status: rawBounty.status,
+        asset: rawBounty.asset || "USDC",
+        chain_family: rawBounty.chain_family || "solana",
+        network: rawBounty.network || "",
+        chain_id: rawBounty.chain_id ?? null,
+        terms_note: rawBounty.terms_note || "",
         created_at: rawBounty.created_at,
       }
     : null;

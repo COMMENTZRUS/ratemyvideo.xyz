@@ -6,6 +6,7 @@ import { getReviewRequestById } from "@/lib/db/repositories";
 import { getKycStatus, getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
 import { buildEscrowFundingParams } from "@/lib/solana/transfers.js";
 import { solanaConfigured } from "@/lib/solana/config.js";
+import { buildDualChainUsdcEscrowInfo } from "@/lib/usdc/escrow.js";
 
 export async function GET(req) {
   const session = await getSession();
@@ -36,41 +37,55 @@ export async function GET(req) {
   const kyc = await getKycStatus(session.userId);
   const kycApproved = kyc?.status === "approved";
 
+  const bountyAsset = String(bounty.asset || "USDC").toUpperCase();
+  const bountyFamily = String(bounty.chain_family || "solana").toLowerCase() === "evm" ? "evm" : "solana";
+  const dualChain = buildDualChainUsdcEscrowInfo({
+    amountCents: bounty.amount_cents,
+    chainFamily: bountyFamily,
+    network: bounty.network || undefined,
+    chainId: bounty.chain_id || 84532,
+    tokenAddress: bounty.token_address || "",
+  });
+
+  const anyRailConfigured =
+    dualChain.solanaUsdc.configured || dualChain.evmUsdc.configured || solanaConfigured();
+
+  const common = {
+    hasBounty: true,
+    bountyStatus: bounty.status,
+    amountCents: bounty.amount_cents,
+    minTopPercentile: bounty.min_top_percentile || 20,
+    asset: bountyAsset,
+    chainFamily: bountyFamily,
+    termsNote: bounty.terms_note || "",
+    kycStatus: kyc?.status || "not_started",
+    kycApproved,
+    requestId,
+    ...dualChain,
+  };
+
   if (bounty.status !== "listed") {
     return NextResponse.json({
-      configured: solanaConfigured(),
-      hasBounty: true,
-      bountyStatus: bounty.status,
-      amountCents: bounty.amount_cents,
-      kycStatus: kyc?.status || "not_started",
-      kycApproved,
+      configured: anyRailConfigured,
+      ...common,
     });
   }
 
-  if (!solanaConfigured()) {
+  if (!anyRailConfigured) {
     return NextResponse.json(
       {
         configured: false,
-        hasBounty: true,
-        bountyStatus: bounty.status,
-        amountCents: bounty.amount_cents,
-        kycStatus: kyc?.status || "not_started",
-        kycApproved,
-        error: "On-chain escrow is not enabled on this deployment.",
+        ...common,
+        error: "On-chain escrow treasury is not configured on this deployment.",
       },
       { status: 503 },
     );
   }
 
   return NextResponse.json({
-    configured: true,
-    hasBounty: true,
-    bountyStatus: bounty.status,
-    kycStatus: kyc?.status || "not_started",
-    kycApproved,
-    requestId,
+    configured: anyRailConfigured,
+    ...common,
     ...buildEscrowFundingParams(bounty.amount_cents),
-    amountCents: bounty.amount_cents,
-    rail: "solana_privy",
+    rail: bountyFamily === "evm" ? "evm_usdc" : bountyAsset === "SOL" ? "solana_privy" : "solana_usdc",
   });
 }

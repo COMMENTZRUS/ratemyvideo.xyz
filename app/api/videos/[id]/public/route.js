@@ -6,6 +6,7 @@ import { publicReviewerHandle, rateLimitKey } from "@/lib/api/helpers";
 import { hasDatabase, sql } from "@/lib/db/client";
 import { getStore } from "@/lib/db/memoryStore";
 import { getVideoById } from "@/lib/db/repositories";
+import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildProtocolEmbedSrc } from "@/lib/commentProtocol/embed";
 
@@ -71,6 +72,26 @@ export async function GET(req, context) {
   const threadTarget = videoThreadTarget(video.id);
   const visibleRequests = isOwner || isAdmin ? allRequests : openRequests;
 
+  let activeBounty = null;
+  for (const r of visibleRequests) {
+    const rawBounty = await getLatestBountyForRequest(r.id);
+    if (rawBounty) {
+      activeBounty = {
+        id: rawBounty.id,
+        reviewRequestId: r.id,
+        amount_cents: rawBounty.amount_cents,
+        min_top_percentile: rawBounty.min_top_percentile,
+        status: rawBounty.status,
+        asset: rawBounty.asset || "USDC",
+        chain_family: rawBounty.chain_family || "solana",
+        network: rawBounty.network || "",
+        chain_id: rawBounty.chain_id ?? null,
+        terms_note: rawBounty.terms_note || "",
+      };
+      break;
+    }
+  }
+
   return NextResponse.json({
     video: {
       id: video.id,
@@ -84,6 +105,7 @@ export async function GET(req, context) {
     },
     isOwner,
     reviewRequests: visibleRequests,
+    bounty: activeBounty,
     shareUrl: threadTarget.id,
     threadTarget,
     embedSrc: buildProtocolEmbedSrc({ targetUrl: threadTarget.id }),

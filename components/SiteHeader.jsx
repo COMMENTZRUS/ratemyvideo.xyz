@@ -14,7 +14,7 @@ export function SiteHeader({ rightSlot = null }) {
   return (
     <nav className="nav-top" aria-label="Primary navigation">
       <Link href="/" className="nav-brand">
-        ratemyvideo.xyz
+        ratemy.video
       </Link>
       <div className="nav-links">
         {NAV_LINKS.map((item) => {

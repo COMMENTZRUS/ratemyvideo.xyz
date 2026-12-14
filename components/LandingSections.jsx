@@ -28,14 +28,13 @@ export function LandingSections() {
         <h2>how it works</h2>
         <ol>
           <li>
-            <strong>sign in</strong> with Privy and enter the studio.
+            <strong>upload your video</strong> after 1-click Privy sign-in.
           </li>
           <li>
-            <strong>upload a cut</strong>, set goals, choose full-video or hook-only review, and optionally attach a
-            Solana bounty.
+            <strong>set USDC bounty terms</strong> for commenters on Ethereum/Base ERC20 USDC or Solana SPL USDC.
           </li>
           <li>
-            <strong>collect signal</strong> from peer reviewers, compare variants, and ship the strongest edit.
+            <strong>publish &amp; share your link</strong> with Comment Protocol comments already embedded below your video.
           </li>
         </ol>
       </section>
@@ -43,8 +42,8 @@ export function LandingSections() {
       <section className="section card">
         <h2>built-in reviewer incentives</h2>
         <p>
-          ratemyvideo.xyz pairs structured creator workflows with portable reviewer reputation, Comment Protocol signed
-          threads, Panorama creator playback, and Solana/Privy bounty escrow &amp; settlement.
+          ratemy.video pairs structured creator workflows with portable reviewer reputation, Comment Protocol signed
+          threads, Panorama creator playback, and Ethereum + Solana USDC bounty escrow &amp; settlement.
         </p>
       </section>
 
@@ -53,9 +52,9 @@ export function LandingSections() {
           <h2>creator stack</h2>
           <p>run your pre-launch loop in one place.</p>
           <ul>
-            <li>A/B cut testing + readiness scores</li>
-            <li>cached AI feedback summaries + Premiere export</li>
-            <li>Solana bounty funding and winner settlement</li>
+            <li>3-step upload → USDC bounty terms → publish link flow</li>
+            <li>A/B cut testing, readiness scores &amp; Premiere marker CSV export</li>
+            <li>Ethereum / Base &amp; Solana USDC bounty funding and settlement</li>
           </ul>
         </article>
         <article className="card" id="reviewers">
@@ -63,7 +62,7 @@ export function LandingSections() {
           <p>build portable reputation from constructive critiques.</p>
           <ul>
             <li>structured scoring + credibility tracking</li>
-            <li>reviewer specialties and Solana payout wallets</li>
+            <li>Solana &amp; EVM USDC payout destinations</li>
             <li>signed feedback threads via Comment Protocol</li>
           </ul>
         </article>
@@ -71,7 +70,7 @@ export function LandingSections() {
 
       <footer className="section footer" id="campaign">
         <p>
-          ratemyvideo.xyz · <Link href="/dashboard">dashboard</Link> · <Link href="/discover">discover</Link> ·{" "}
+          ratemy.video · <Link href="/dashboard">dashboard</Link> · <Link href="/discover">discover</Link> ·{" "}
           <Link href="/demo">demo</Link> · <Link href="/privacy">privacy</Link> · <Link href="/terms">terms</Link>
         </p>
       </footer>

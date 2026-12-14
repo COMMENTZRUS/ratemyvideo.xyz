@@ -20,7 +20,7 @@ export function LandingPage({ hasPrivy }) {
         </p>
         <div className="cta-row">
           <Link className="btn btn-primary" href="/dashboard">
-            Open studio
+            Publish video link
           </Link>
           <Link className="btn btn-secondary" href="/discover">
             Browse discover

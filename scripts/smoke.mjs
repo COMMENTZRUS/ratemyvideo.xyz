@@ -1,6 +1,6 @@
 /**
  * HTTP smoke checks against a deployed (or local) base URL.
- * Usage: SMOKE_BASE_URL=https://ratemyvideo.xyz npm run smoke
+ * Usage: SMOKE_BASE_URL=https://ratemy.video npm run smoke
  *        npm run smoke -- http://127.0.0.1:3000
  * Set SMOKE_STRICT=true to fail when SMOKE_BASE_URL is missing or ecosystem allGreen is false.
  */
