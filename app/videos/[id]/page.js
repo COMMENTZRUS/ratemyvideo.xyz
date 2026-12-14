@@ -10,7 +10,7 @@ export async function generateMetadata({ params }) {
     if (vid && (vid.is_public || vid.isPublic)) {
       const title = vid.title || "Video";
       const description =
-        vid.description || "Watch and join the Comment Protocol discussion on RateMyVideo.xyz";
+        vid.description || "Watch and join the Comment Protocol discussion on RateMy.video";
       return {
         title,
         description,
@@ -33,7 +33,7 @@ export async function generateMetadata({ params }) {
   }
   return {
     title: "Video",
-    description: "Watch and comment on RateMyVideo.xyz with Comment Protocol.",
+    description: "Watch and comment on RateMy.video with Comment Protocol.",
     alternates: { canonical: canonicalUrl },
   };
 }

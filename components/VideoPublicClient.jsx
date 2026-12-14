@@ -6,6 +6,17 @@ import { SiteHeader } from "@/components/SiteHeader";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
+import { EVM_CHAIN_CONFIG } from "@/lib/revenue/splitter";
+
+function formatBountyRail(bounty) {
+  if (!bounty) return "";
+  if (bounty.chain_family === "evm") {
+    const cfg = EVM_CHAIN_CONFIG[Number(bounty.chain_id || 84532)];
+    return `${cfg?.name || "Ethereum / Base"} ERC20 USDC`;
+  }
+  const net = bounty.network === "mainnet-beta" ? "Mainnet" : "Devnet";
+  return bounty.asset === "SOL" ? `Solana SOL (${net})` : `Solana SPL USDC (${net})`;
+}
 
 export function VideoPublicClient({ videoId }) {
   const [data, setData] = useState(null);
@@ -109,6 +120,13 @@ export function VideoPublicClient({ videoId }) {
                   {openRequests.length === 1 ? "request" : "requests"}
                 </span>
               ) : null}
+              {data.bounty ? (
+                <span className="badge badge--warn">
+                  Bounty ${(Number(data.bounty.amount_cents || 0) / 100).toFixed(2)}{" "}
+                  {data.bounty.asset || "USDC"} · Top {data.bounty.min_top_percentile || 20}% (
+                  {data.bounty.status})
+                </span>
+              ) : null}
             </div>
           </div>
           <div className="cta-row">
@@ -138,6 +156,25 @@ export function VideoPublicClient({ videoId }) {
         ) : null}
 
         {video.description ? <p className="lede">{video.description}</p> : null}
+
+        {data.bounty ? (
+          <div className="summary-box" style={{ marginBottom: "0.85rem" }}>
+            <strong>
+              Commenter Bounty: ${(Number(data.bounty.amount_cents || 0) / 100).toFixed(2)}{" "}
+              {data.bounty.asset || "USDC"}
+            </strong>{" "}
+            · {formatBountyRail(data.bounty)} · Split among top{" "}
+            <strong>{data.bounty.min_top_percentile || 20}%</strong> of commenters{" "}
+            <span className={data.bounty.status === "funded" ? "badge badge--ok" : "badge badge--muted"}>
+              {data.bounty.status}
+            </span>
+            {data.bounty.terms_note ? (
+              <p className="muted" style={{ margin: "0.3rem 0 0", fontSize: "0.86rem" }}>
+                Terms: {data.bounty.terms_note}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         {video.panoramaVideoId || video.blobUrl ? (
           <PanoramaCreatorVideo

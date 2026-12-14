@@ -11,6 +11,7 @@ import { ThumbnailTestsPanel } from "@/components/ThumbnailTestsPanel";
 import { ProtocolShowcase } from "@/components/ProtocolShowcase";
 import { ProtocolThread } from "@/components/ProtocolThread";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
+import { CreateVideoLinkWizard } from "@/components/CreateVideoLinkWizard";
 import { SolanaFundButton } from "@/components/SolanaFundButton";
 import { SiteHeader } from "@/components/SiteHeader";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
@@ -32,6 +33,7 @@ const SCORE_DIMS = [
 const DEFAULT_SCORES = { hook: 3, pacing: 3, clarity: 3, emotion: 3, conversion: 3 };
 
 const TABS = [
+  { id: "publish", label: "Publish Video Link" },
   { id: "videos", label: "My Videos" },
   { id: "requests", label: "Requests & A/B" },
   { id: "queue", label: "Review Queue" },
@@ -77,7 +79,7 @@ function DashboardInner() {
   const { wallets: evmWallets } = useWallets();
   const { wallets: solanaWallets } = useSolanaWallets();
 
-  const [activeTab, setActiveTab] = useState("videos");
+  const [activeTab, setActiveTab] = useState("publish");
   const [sessionUser, setSessionUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncingSession, setSyncingSession] = useState(false);
@@ -869,6 +871,15 @@ function DashboardInner() {
               </button>
             ))}
           </div>
+
+          {/* TAB 0: 3-STEP PUBLISH VIDEO LINK WIZARD */}
+          {activeTab === "publish" ? (
+            <CreateVideoLinkWizard
+              videos={videos}
+              onPublished={() => void refreshLists()}
+              flash={flash}
+            />
+          ) : null}
 
           {/* TAB 1: MY VIDEOS */}
           {activeTab === "videos" ? (
