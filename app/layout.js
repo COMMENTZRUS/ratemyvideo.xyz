@@ -10,6 +10,9 @@ const inter = Inter({
 
 export const metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_RMV_PUBLIC_ORIGIN || "https://ratemy.video"),
+  alternates: {
+    canonical: "./",
+  },
   title: {
     default: "RateMy.video — Test videos before you publish",
     template: "%s · RateMy.video",

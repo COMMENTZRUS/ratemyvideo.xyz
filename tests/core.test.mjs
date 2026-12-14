@@ -41,11 +41,14 @@ import { resolvePanoramaAssetUrl } from "../lib/panoramaMarket.js";
 import { centsToLamports, getPublicSolanaRpcUrl } from "../lib/solana/config.js";
 import {
   EVM_CHAIN_CONFIG,
+  EXECUTABLE_SOLANA_PROGRAM_IDS,
+  PANORAMA_PROGRAM_IDS,
   SOLANA_NETWORK_CONFIG,
   buildSetSharesTypedData,
   decodeUint256Hex,
   encodeAvailableAllotmentCall,
   encodeWithdrawAllCall,
+  isClaimableSolanaWallet,
   isValidAddressForFamily,
   isValidEvmAddress,
   isValidSolanaAddress,
@@ -291,7 +294,7 @@ describe("RMV helpers & sanitization", () => {
   });
 });
 
-describe("StreamyAdminSplitter Base/USDC parity", () => {
+describe("FTDP MultiSplitter dual-chain USDC & Solana program-ID safety", () => {
   const wallet = "0x1111111111111111111111111111111111111111";
   const usdc = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
   const splitter = "0x2222222222222222222222222222222222222222";
@@ -312,7 +315,7 @@ describe("StreamyAdminSplitter Base/USDC parity", () => {
     assert.equal(decodeUint256Hex("0x0f4240"), 1_000_000n);
   });
 
-  it("builds EIP-712 SetSharesMulti typed data in canonical (updates, nonce, deadline) order", () => {
+  it("builds EIP-712 SetSharesMulti typed data in canonical (updates, nonce, deadline) order with protocol-neutral domain", () => {
     const td = buildSetSharesTypedData({
       chainId: 84532,
       splitterAddress: splitter,
@@ -320,6 +323,7 @@ describe("StreamyAdminSplitter Base/USDC parity", () => {
       nonce: 3,
       deadline: 1900000000,
     });
+    assert.equal(td.domain.name, "FTDPAdminSplitter");
     assert.equal(td.primaryType, "SetSharesMulti");
     assert.deepEqual(
       td.types.SetSharesMulti.map((f) => f.name),
@@ -328,7 +332,7 @@ describe("StreamyAdminSplitter Base/USDC parity", () => {
     assert.equal(td.message.updates[0].shares, "80");
   });
 
-  it("supports dual-chain Solana SPL USDC and Ethereum/Base ERC20 USDC configs & address validation", () => {
+  it("supports dual-chain Solana SPL USDC and Ethereum/Base ERC20 USDC configs and rejects executable Solana program IDs", () => {
     const solUsdcMainnet = SOLANA_NETWORK_CONFIG["mainnet-beta"].usdcMint;
     const solUsdcDevnet = SOLANA_NETWORK_CONFIG.devnet.usdcMint;
 
@@ -337,6 +341,16 @@ describe("StreamyAdminSplitter Base/USDC parity", () => {
     assert.equal(isValidSolanaAddress(wallet), false);
     assert.equal(isValidSolanaAddress("0OIl-invalid-base58-chars-1234567890"), false);
     assert.equal(isValidSolanaAddress("too-short"), false);
+
+    // Every known executable Solana program ID must be rejected as a claimable wallet
+    for (const progId of EXECUTABLE_SOLANA_PROGRAM_IDS) {
+      assert.equal(isClaimableSolanaWallet(progId), false, `Expected ${progId} to be rejected`);
+      assert.equal(isValidAddressForFamily("solana", progId), false, `Expected ${progId} rejected by family validator`);
+    }
+    assert.equal(isClaimableSolanaWallet(PANORAMA_PROGRAM_IDS["mainnet-beta"].market), false);
+    assert.equal(isClaimableSolanaWallet(PANORAMA_PROGRAM_IDS["mainnet-beta"].splitter), false);
+    assert.equal(isClaimableSolanaWallet("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), false);
+    assert.equal(isClaimableSolanaWallet("11111111111111111111111111111111"), false);
 
     assert.equal(isValidAddressForFamily("solana", solUsdcMainnet), true);
     assert.equal(isValidAddressForFamily("solana", wallet), false);

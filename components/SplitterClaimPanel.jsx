@@ -125,12 +125,7 @@ export function SplitterClaimPanel({ flash }) {
         flash?.("error", json?.error || "Could not save USDC payout destination.");
       } else {
         const railLabel = chainFamily === "solana" ? "Solana SPL" : "EVM ERC20";
-        flash?.(
-          "ok",
-          json.syncedToPayouts
-            ? `Saved ${railLabel} USDC destination and synced with ecosystem payouts.`
-            : `Saved ${railLabel} USDC payout destination.`,
-        );
+        flash?.("ok", `Saved ${railLabel} USDC payout destination.`);
       }
     } catch (err) {
       flash?.("error", err?.message || "Failed to save payout destination.");
@@ -368,8 +363,8 @@ export function SplitterClaimPanel({ flash }) {
           >
             <option value="splitter">
               {chainFamily === "solana"
-                ? "Collaborator MultiSplitter PDA (streamy_usdc_splitter)"
-                : "Collaborator MultiSplitter (StreamyAdminSplitter)"}
+                ? "Collaborator MultiSplitter PDA (FTDP SPL USDC)"
+                : "Collaborator MultiSplitter (FTDP ERC20 USDC)"}
             </option>
             <option value="wallet">
               {chainFamily === "solana"
