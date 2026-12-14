@@ -22,6 +22,28 @@ const cspHeader = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  async redirects() {
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "ratemyvideo.xyz" }],
+        destination: "https://ratemy.video/:path*",
+        permanent: true,
+      },
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "www.ratemyvideo.xyz" }],
+        destination: "https://ratemy.video/:path*",
+        permanent: true,
+      },
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "www.ratemy.video" }],
+        destination: "https://ratemy.video/:path*",
+        permanent: true,
+      },
+    ];
+  },
   async rewrites() {
     return [
       {
