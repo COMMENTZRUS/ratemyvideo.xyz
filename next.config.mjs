@@ -26,20 +26,20 @@ const nextConfig = {
     return [
       {
         source: "/:path*",
-        has: [{ type: "host", value: "ratemyvideo.xyz" }],
-        destination: "https://ratemy.video/:path*",
+        has: [{ type: "host", value: "www.ratemyvideo.xyz" }],
+        destination: "https://ratemyvideo.xyz/:path*",
         permanent: true,
       },
       {
         source: "/:path*",
-        has: [{ type: "host", value: "www.ratemyvideo.xyz" }],
-        destination: "https://ratemy.video/:path*",
+        has: [{ type: "host", value: "ratemy.video" }],
+        destination: "https://ratemyvideo.xyz/:path*",
         permanent: true,
       },
       {
         source: "/:path*",
         has: [{ type: "host", value: "www.ratemy.video" }],
-        destination: "https://ratemy.video/:path*",
+        destination: "https://ratemyvideo.xyz/:path*",
         permanent: true,
       },
     ];

@@ -10,7 +10,7 @@ export async function generateMetadata({ params }) {
       if (vid && (vid.is_public || vid.isPublic || req.status === "open")) {
         return {
           title: vid.title || "Review request",
-          description: req.goals || "Peer video review request on RateMy.video",
+          description: req.goals || "Peer video review request on ratemyvideo.xyz",
         };
       }
     }

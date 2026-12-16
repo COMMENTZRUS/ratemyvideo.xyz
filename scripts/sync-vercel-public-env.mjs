@@ -10,7 +10,7 @@ const ENVS = ["production", "preview", "development"];
 const VARS = {
   NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL: "https://commentprotocol.com",
   NEXT_PUBLIC_RMV_COMMENT_PROTOCOL_APP_ID: "ratemyvideo",
-  NEXT_PUBLIC_RMV_PUBLIC_ORIGIN: "https://ratemy.video",
+  NEXT_PUBLIC_RMV_PUBLIC_ORIGIN: "https://ratemyvideo.xyz",
   NEXT_PUBLIC_PANORAMA_MARKET_API: "https://panorama-market-api.vercel.app",
   NEXT_PUBLIC_PANORAMA_ASSET_ORIGIN: "https://panoramaprotocol.com",
   NEXT_PUBLIC_PANORAMA_PUBLISHER_ID: "pub_ratemyvideo",

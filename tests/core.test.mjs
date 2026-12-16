@@ -255,7 +255,7 @@ describe("RMV helpers & sanitization", () => {
 
   it("anchors Comment Protocol thread target to canonical origin and safely flattens sparse nodes", () => {
     const t = reviewRequestThreadTarget("req_abc");
-    assert.equal(t.id, "https://ratemy.video/review-requests/req_abc");
+    assert.equal(t.id, "https://ratemyvideo.xyz/review-requests/req_abc");
     const flat = flattenProtocolRoots([{ id: "c1", body: "hello", score: 2 }]);
     assert.equal(flat[0].author, "anonymous");
     assert.deepEqual(flat[0].replies, []);
@@ -408,11 +408,11 @@ describe("Comment Protocol developer embed builder & video link targets", () => 
   it("anchors shareable video link pages to canonical /videos/[id] URLs", () => {
     const t = videoThreadTarget("vid_abc123");
     assert.equal(t.type, "url");
-    assert.equal(t.id, "https://ratemy.video/videos/vid_abc123");
+    assert.equal(t.id, "https://ratemyvideo.xyz/videos/vid_abc123");
   });
 
   it("builds exact /embed/protocol and /embed/{domain} iframe URLs and embed.js snippets", () => {
-    const targetUrl = "https://ratemy.video/videos/vid_abc123?utm_source=twitter";
+    const targetUrl = "https://ratemyvideo.xyz/videos/vid_abc123?utm_source=twitter";
     const protoSrc = buildProtocolEmbedSrc({
       targetUrl,
       appId: "ratemyvideo",
@@ -422,21 +422,21 @@ describe("Comment Protocol developer embed builder & video link targets", () => 
     const parsedProto = new URL(protoSrc);
     assert.equal(parsedProto.origin, "https://www.commentprotocol.com");
     assert.equal(parsedProto.pathname, "/embed/protocol");
-    assert.equal(parsedProto.searchParams.get("url"), "https://ratemy.video/videos/vid_abc123");
+    assert.equal(parsedProto.searchParams.get("url"), "https://ratemyvideo.xyz/videos/vid_abc123");
     assert.equal(parsedProto.searchParams.get("appId"), "ratemyvideo");
     assert.equal(parsedProto.searchParams.get("theme"), "light");
     assert.equal(parsedProto.searchParams.get("embedId"), "cp_rmv_1");
 
     const domainSrc = buildDomainEmbedSrc({
-      domain: "www.ratemy.video",
+      domain: "www.ratemyvideo.xyz",
       targetUrl,
       theme: "dark",
       embedId: "cp_rmv_2",
     });
     const parsedDomain = new URL(domainSrc);
-    assert.equal(parsedDomain.pathname, "/embed/ratemy.video");
+    assert.equal(parsedDomain.pathname, "/embed/ratemyvideo.xyz");
     assert.equal(parsedDomain.searchParams.get("theme"), "dark");
-    assert.equal(parsedDomain.searchParams.get("url"), "https://ratemy.video/videos/vid_abc123");
+    assert.equal(parsedDomain.searchParams.get("url"), "https://ratemyvideo.xyz/videos/vid_abc123");
 
     const scriptProto = buildEmbedScriptSnippet({
       mode: "protocol",
@@ -446,23 +446,23 @@ describe("Comment Protocol developer embed builder & video link targets", () => 
     });
     assert.ok(scriptProto.includes('src="https://www.commentprotocol.com/embed.js"'));
     assert.ok(scriptProto.includes('data-mode="protocol"'));
-    assert.ok(scriptProto.includes('data-url="https://ratemy.video/videos/vid_abc123"'));
+    assert.ok(scriptProto.includes('data-url="https://ratemyvideo.xyz/videos/vid_abc123"'));
     assert.ok(scriptProto.includes('data-app="ratemyvideo"'));
     assert.ok(scriptProto.includes('data-height="480"'));
 
     const scriptDomain = buildEmbedScriptSnippet({
       mode: "domain",
-      domain: "ratemy.video",
+      domain: "ratemyvideo.xyz",
       targetUrl,
       theme: "dark",
     });
-    assert.ok(scriptDomain.includes('data-domain="ratemy.video"'));
+    assert.ok(scriptDomain.includes('data-domain="ratemyvideo.xyz"'));
     assert.ok(scriptDomain.includes('data-theme="dark"'));
 
     const openHref = buildOpenThreadHref(targetUrl);
     assert.equal(
       openHref,
-      "https://www.commentprotocol.com/thread/ratemy.video?url=https%3A%2F%2Fratemy.video%2Fvideos%2Fvid_abc123",
+      "https://www.commentprotocol.com/thread/ratemyvideo.xyz?url=https%3A%2F%2Fratemyvideo.xyz%2Fvideos%2Fvid_abc123",
     );
   });
 

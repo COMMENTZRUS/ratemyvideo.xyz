@@ -161,7 +161,7 @@ export default function DemoPage() {
           <code>comment.v1</code> documents.
         </p>
         <pre className="demo-code">{`target.type = "url"
-target.id   = "https://ratemy.video/review-requests/{requestId}"
+target.id   = "https://ratemyvideo.xyz/review-requests/{requestId}"
 appId       = "ratemyvideo"`}</pre>
       </section>
     </main>

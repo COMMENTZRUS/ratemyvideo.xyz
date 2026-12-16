@@ -1,8 +1,8 @@
-# RateMy.video (`ratemyvideo.xyz`)
+# ratemyvideo.xyz
 
 Next.js app: marketing site plus a **dashboard** for **Privy login**, **Vercel Blob video uploads**, **review requests**, and **peer reviews** (same Privy app as Streamy works fine).
 
-Canonical public origin is **`https://ratemy.video`** (`ratemyvideo.xyz`, `www.ratemyvideo.xyz`, and `www.ratemy.video` permanently 301-redirect to `https://ratemy.video`).
+Canonical public origin is **`https://ratemyvideo.xyz`** (`www.ratemyvideo.xyz`, `ratemy.video`, and `www.ratemy.video` permanently 301-redirect to `https://ratemyvideo.xyz`).
 
 ## If the live site looks blank or wrong
 
@@ -65,7 +65,7 @@ npm start
 
 GitHub Actions (`.github/workflows/ci.yml`) runs **lint**, **build**, and optional **`npm run smoke`**.
 
-1. Repo **Settings → Secrets and variables → Actions**: add **`SMOKE_BASE_URL`** (e.g. `https://ratemy.video`).
+1. Repo **Settings → Secrets and variables → Actions**: add **`SMOKE_BASE_URL`** (e.g. `https://ratemyvideo.xyz`).
 2. Until that secret exists, smoke **skips** so CI stays green.
 3. Local smoke: `npm run smoke -- http://127.0.0.1:3000` (server must be running).
 
