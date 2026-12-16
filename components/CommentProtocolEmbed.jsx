@@ -24,7 +24,7 @@ export function CommentProtocolEmbed({
   targetUrl,
   shareUrl = "",
   defaultMode = "protocol",
-  domain = "ratemy.video",
+  domain = "ratemyvideo.xyz",
   appId = "",
   theme = "light",
   minHeight = 420,

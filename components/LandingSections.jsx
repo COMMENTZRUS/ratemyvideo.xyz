@@ -42,7 +42,7 @@ export function LandingSections() {
       <section className="section card">
         <h2>built-in reviewer incentives</h2>
         <p>
-          ratemy.video pairs structured creator workflows with portable reviewer reputation, Comment Protocol signed
+          ratemyvideo.xyz pairs structured creator workflows with portable reviewer reputation, Comment Protocol signed
           threads, Panorama creator playback, and Ethereum + Solana USDC bounty escrow &amp; settlement.
         </p>
       </section>
@@ -70,7 +70,7 @@ export function LandingSections() {
 
       <footer className="section footer" id="campaign">
         <p>
-          ratemy.video · <Link href="/dashboard">dashboard</Link> · <Link href="/discover">discover</Link> ·{" "}
+          ratemyvideo.xyz · <Link href="/dashboard">dashboard</Link> · <Link href="/discover">discover</Link> ·{" "}
           <Link href="/demo">demo</Link> · <Link href="/privacy">privacy</Link> · <Link href="/terms">terms</Link>
         </p>
       </footer>

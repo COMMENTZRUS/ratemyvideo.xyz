@@ -12,7 +12,7 @@ export default function TermsPage() {
       <section className="card">
         <h1>Terms of Service</h1>
         <p>
-          By uploading videos or submitting peer reviews on RateMy.video, you confirm that you hold the necessary
+          By uploading videos or submitting peer reviews on ratemyvideo.xyz, you confirm that you hold the necessary
           rights to your content and agree not to upload unlawful, infringing, or abusive material.
         </p>
         <p className="muted">

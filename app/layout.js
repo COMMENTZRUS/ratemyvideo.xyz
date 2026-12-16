@@ -9,13 +9,13 @@ const inter = Inter({
 });
 
 export const metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_RMV_PUBLIC_ORIGIN || "https://ratemy.video"),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_RMV_PUBLIC_ORIGIN || "https://ratemyvideo.xyz"),
   alternates: {
     canonical: "./",
   },
   title: {
-    default: "RateMy.video — Test videos before you publish",
-    template: "%s · RateMy.video",
+    default: "ratemyvideo.xyz — Test videos before you publish",
+    template: "%s · ratemyvideo.xyz",
   },
   description:
     "Pre-launch video feedback marketplace. Upload a cut, set ETH or Solana USDC commenter bounties, and publish a shareable link with Comment Protocol comments.",
@@ -23,7 +23,7 @@ export const metadata = {
     icon: "/favicon.svg",
   },
   openGraph: {
-    title: "RateMy.video — Test videos before you publish",
+    title: "ratemyvideo.xyz — Test videos before you publish",
     description:
       "Upload cuts, set ETH or Solana USDC commenter bounties, and share a link with embedded Comment Protocol feedback.",
     type: "website",
