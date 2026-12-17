@@ -548,10 +548,9 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
     <main className={styles.shell}>
       {/* Floating minimal top nav */}
       <header className={styles.topbar}>
-        <Link href="/v2" className={styles.brandGroup} onClick={() => setView("post")}>
+        <Link href="/" className={styles.brandGroup} onClick={() => setView("post")}>
           <span className={styles.brandDot} aria-hidden="true" />
           <span>ratemyvideo.xyz</span>
-          <span className={styles.previewBadge}>v2 preview</span>
         </Link>
 
         <nav className={styles.segmented} aria-label="Workspace mode">
@@ -1330,12 +1329,13 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
         </section>
       ) : null}
 
-      {/* Minimal footer with quick jump back to classic site */}
+      {/* Minimal footer */}
       <footer className={styles.v2Footer}>
-        <span>Previewing the redesigned RateMyVideo v2 experience</span>
+        <span>ratemyvideo.xyz · Upload a video, reward the sharpest comments.</span>
         <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
-          <Link href="/">Classic homepage</Link>
           <Link href="/dashboard">Advanced Studio</Link>
+          <Link href="/discover">Discover</Link>
+          <Link href="/demo">Demo</Link>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
         </div>
