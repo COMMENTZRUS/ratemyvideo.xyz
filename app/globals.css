@@ -1,5 +1,6 @@
 html {
   color-scheme: light;
+  overflow-x: clip;
 }
 
 * {
@@ -7,9 +8,21 @@ html {
 }
 
 body {
+  position: relative;
   margin: 0;
   font-family: var(--font-inter), "Inter", "Avenir Next", "Segoe UI", sans-serif;
   color: #1a2630;
+  background-color: #2da6f2;
+  min-height: 100vh;
+  overflow-x: clip;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background-color: #2da6f2;
   background-image:
     linear-gradient(180deg, rgba(16, 134, 232, 0.12) 0%, rgba(110, 200, 255, 0.08) 55%, rgba(205, 238, 255, 0.18) 100%),
@@ -17,14 +30,6 @@ body {
   background-size: auto, cover;
   background-position: 0 0, center top;
   background-repeat: no-repeat;
-  background-attachment: scroll, fixed;
-  min-height: 100vh;
-}
-
-@media (max-width: 768px) {
-  body {
-    background-attachment: scroll;
-  }
 }
 
 a {

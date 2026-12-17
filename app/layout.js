@@ -8,6 +8,12 @@ const inter = Inter({
   variable: "--font-inter",
 });
 
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#2da6f2",
+};
+
 export const metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_RMV_PUBLIC_ORIGIN || "https://ratemyvideo.xyz"),
   alternates: {
