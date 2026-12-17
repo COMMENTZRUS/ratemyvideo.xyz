@@ -10,17 +10,14 @@ body {
   margin: 0;
   font-family: var(--font-inter), "Inter", "Avenir Next", "Segoe UI", sans-serif;
   color: #1a2630;
-  background-color: #7eb8f0;
+  background-color: #2da6f2;
   background-image:
-    radial-gradient(1100px 540px at 18% -8%, rgba(190, 230, 255, 0.92), transparent 68%),
-    radial-gradient(780px 500px at 100% 0%, rgba(120, 200, 255, 0.75), transparent 62%),
-    linear-gradient(180deg, rgba(200, 232, 255, 0.88) 0%, rgba(140, 205, 255, 0.78) 42%, rgba(95, 175, 245, 0.82) 100%),
-    linear-gradient(180deg, rgba(45, 130, 220, 0.38) 0%, rgba(30, 105, 200, 0.28) 50%, rgba(25, 85, 175, 0.42) 100%),
-    url("/bg/cloudscape.avif");
-  background-size: auto, auto, auto, auto, cover;
-  background-position: 0 0, 0 0, 0 0, 0 0, center center;
+    linear-gradient(180deg, rgba(16, 134, 232, 0.12) 0%, rgba(110, 200, 255, 0.08) 55%, rgba(205, 238, 255, 0.18) 100%),
+    url("/bg/cloudscape.jpg");
+  background-size: auto, cover;
+  background-position: 0 0, center top;
   background-repeat: no-repeat;
-  background-attachment: scroll, scroll, scroll, scroll, fixed;
+  background-attachment: scroll, fixed;
   min-height: 100vh;
 }
 
@@ -120,9 +117,10 @@ pre {
 .panel,
 .card {
   border-radius: 1.2rem;
-  border: 1px solid rgba(108, 152, 178, 0.25);
-  background: rgba(255, 255, 255, 0.86);
-  box-shadow: 0 18px 38px rgba(45, 88, 120, 0.09);
+  border: 1px solid rgba(108, 152, 178, 0.28);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 18px 38px rgba(17, 68, 114, 0.14);
 }
 
 .hero {
@@ -327,8 +325,17 @@ li {
 }
 
 .footer {
-  color: #3c5968;
+  color: #1f3c4c;
   font-size: 0.86rem;
+  padding: 0.65rem 1rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(102, 146, 172, 0.26);
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(8px);
+}
+
+.footer p {
+  margin: 0;
 }
 
 .dashboard h1 {
