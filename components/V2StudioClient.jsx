@@ -626,7 +626,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
       {view === "post" ? (
         <>
           <section className={styles.heroHead}>
-            <h1 className={styles.heroTitle}>Drop a video. Pay for the best feedback.</h1>
+            <h1 className={styles.heroTitle}>Drop a video. Pay for instant feedback.</h1>
             <p className={styles.heroSub}>
               Upload your cut, pick an optional USDC reward for top commenters, and get a clean shareable link with
               comments built right in.
