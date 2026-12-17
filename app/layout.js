@@ -26,7 +26,8 @@ export const metadata = {
   description:
     "Pre-launch video feedback marketplace. Upload a cut, set ETH or Solana USDC commenter bounties, and publish a shareable link with Comment Protocol comments.",
   icons: {
-    icon: "/favicon.svg",
+    icon: [{ url: "/favicon.svg?v=2", type: "image/svg+xml" }],
+    shortcut: "/favicon.svg?v=2",
   },
   openGraph: {
     title: "ratemyvideo.xyz — Test videos before you publish",
