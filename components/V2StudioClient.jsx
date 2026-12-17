@@ -803,7 +803,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                 ) : null}
 
                 <div className={styles.actions}>
-                  <span style={{ fontSize: "0.8rem", color: "#557184" }}>
+                  <span className={styles.actionHint}>
                     No account needed to preview — sign in only when you publish.
                   </span>
                   <button type="submit" className={styles.btnPrimary} disabled={!hasVideoReady || !title.trim()}>
@@ -839,12 +839,12 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                       })}
                       <input
                         type="number"
+                        inputMode="decimal"
                         min="0"
                         step="1"
                         placeholder="Custom $"
                         aria-label="Custom USDC amount"
-                        className={styles.input}
-                        style={{ width: 112, padding: "0.45rem 0.75rem", borderRadius: "999px", fontSize: "0.86rem" }}
+                        className={`${styles.input} ${styles.customAmountInput}`}
                         value={customAmount}
                         onChange={(e) => setCustomAmount(e.target.value)}
                       />
