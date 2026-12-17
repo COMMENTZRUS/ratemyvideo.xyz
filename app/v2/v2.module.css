@@ -904,11 +904,13 @@
   }
 
   .brandGroup {
+    order: 1;
     font-size: 0.92rem;
     min-width: 0;
   }
 
   .authArea {
+    order: 2;
     justify-self: end;
     gap: 0.35rem;
   }
@@ -920,6 +922,7 @@
   }
 
   .segmented {
+    order: 3;
     grid-column: 1 / -1;
     width: 100%;
     justify-content: space-between;

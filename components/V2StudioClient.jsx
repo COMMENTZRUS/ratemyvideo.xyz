@@ -756,7 +756,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                       id="v2-prompt"
                       className={styles.input}
                       type="text"
-                      placeholder="e.g. Does the first 5 seconds hook you? Is the pacing too fast?"
+                      placeholder="e.g. Does the opening 5s hook you?"
                       value={prompt}
                       onChange={(e) => setPrompt(e.target.value)}
                       maxLength={300}
