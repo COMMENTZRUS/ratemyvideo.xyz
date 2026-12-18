@@ -14,6 +14,12 @@ import {
   computeBountyFeeSplit,
 } from "@/lib/rmv/bountyScoring";
 import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
+import {
+  canonicalYouTubeWatchUrl,
+  extractYouTubeVideoId,
+  youtubeEmbedUrl,
+  youtubeThumbnailUrl,
+} from "@/lib/videoSource";
 import { SolanaFundButton } from "@/components/SolanaFundButton";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
@@ -99,13 +105,18 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
 
   // 3-step studio state
   const [step, setStep] = useState(1);
+  const [sourceMode, setSourceMode] = useState("file"); // "file" | "youtube"
   const [file, setFile] = useState(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState("");
+  const [youtubeInput, setYoutubeInput] = useState("");
+  const [youtubeAuthor, setYoutubeAuthor] = useState("");
+  const [fetchingYtMeta, setFetchingYtMeta] = useState(false);
   const [selectedExistingVideo, setSelectedExistingVideo] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [reviewMode, setReviewMode] = useState("full"); // "full" | "hook"
+  const lastFetchedYtRef = useRef("");
 
   // Step 2 bounty state
   const [bountyDollars, setBountyDollars] = useState(25);
@@ -308,9 +319,49 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
     [flash],
   );
 
+  const parsedYoutubeId = useMemo(() => extractYouTubeVideoId(youtubeInput), [youtubeInput]);
+
+  // Auto-fetch YouTube video title when a valid YouTube link is pasted
+  useEffect(() => {
+    if (!parsedYoutubeId) {
+      setYoutubeAuthor("");
+      setFetchingYtMeta(false);
+      lastFetchedYtRef.current = "";
+      return undefined;
+    }
+    if (lastFetchedYtRef.current === parsedYoutubeId) return undefined;
+    lastFetchedYtRef.current = parsedYoutubeId;
+
+    const ac = new AbortController();
+    setFetchingYtMeta(true);
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/videos/youtube-meta?url=${encodeURIComponent(canonicalYouTubeWatchUrl(parsedYoutubeId))}`,
+          { signal: ac.signal },
+        );
+        if (!res.ok) return;
+        const json = await res.json().catch(() => null);
+        if (ac.signal.aborted || !json?.ok) return;
+        if (json.authorName) setYoutubeAuthor(json.authorName);
+        if (json.title) {
+          setTitle((curr) => (curr.trim() ? curr : json.title));
+        }
+      } catch {
+        // ignore network aborts
+      } finally {
+        if (!ac.signal.aborted) setFetchingYtMeta(false);
+      }
+    })();
+
+    return () => ac.abort();
+  }, [parsedYoutubeId]);
+
   function acceptFile(picked) {
     if (!picked) return;
     setSelectedExistingVideo(null);
+    setYoutubeInput("");
+    setSourceMode("file");
     setFile(picked);
     if (!title.trim()) {
       setTitle(titleFromFilename(picked.name));
@@ -319,6 +370,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
 
   function pickExistingVideo(vid) {
     setFile(null);
+    setYoutubeInput("");
     setSelectedExistingVideo(vid);
     setTitle(vid.title || "");
     setPrompt(vid.description || "");
@@ -338,12 +390,19 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
   const selectedRail = RAIL_OPTIONS.find((r) => r.id === railId) || RAIL_OPTIONS[0];
   const selectedRule = RULE_OPTIONS.find((r) => r.id === ruleId) || RULE_OPTIONS[0];
 
-  const hasVideoReady = Boolean(file || selectedExistingVideo?.id);
+  const hasVideoReady = Boolean(
+    selectedExistingVideo?.id || (sourceMode === "youtube" ? parsedYoutubeId : file),
+  );
 
   function handleContinueToStep2(e) {
     e.preventDefault();
     if (!hasVideoReady) {
-      flash("error", "Drop or pick a video first.");
+      flash(
+        "error",
+        sourceMode === "youtube"
+          ? "Paste a valid YouTube link (youtube.com/watch, youtu.be, or Shorts)."
+          : "Drop or pick a video first.",
+      );
       return;
     }
     if (!title.trim()) {
@@ -377,8 +436,27 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
     try {
       let targetVideo = selectedExistingVideo;
 
-      // 1. Upload file to Vercel Blob & save metadata if new file
-      if (!targetVideo?.id && file) {
+      // 1. Create video record (YouTube link OR Vercel Blob file upload)
+      if (!targetVideo?.id && sourceMode === "youtube" && parsedYoutubeId) {
+        setBusyStage("Linking YouTube video…");
+        setUploadPct(60);
+        const vRes = await fetch("/api/videos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            youtubeUrl: canonicalYouTubeWatchUrl(parsedYoutubeId),
+            title: title.trim(),
+            description: prompt.trim(),
+          }),
+        });
+        const vJson = await vRes.json().catch(() => ({}));
+        if (!vRes.ok || !vJson.video) {
+          throw new Error(vJson.error || "Could not save YouTube video");
+        }
+        targetVideo = vJson.video;
+        setSelectedExistingVideo(targetVideo);
+      } else if (!targetVideo?.id && file) {
         setBusyStage("Uploading video…");
         const signRes = await fetch("/api/uploads/sign", {
           method: "POST",
@@ -521,7 +599,11 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
 
   function startOver() {
     setStep(1);
+    setSourceMode("file");
     setFile(null);
+    setYoutubeInput("");
+    setYoutubeAuthor("");
+    lastFetchedYtRef.current = "";
     setSelectedExistingVideo(null);
     setTitle("");
     setPrompt("");
@@ -678,14 +760,126 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                   onChange={(e) => acceptFile(e.target.files?.[0] || null)}
                 />
 
-                {localPreviewUrl || selectedExistingVideo?.blob_url ? (
+                <div className={styles.sourceTabs} role="tablist" aria-label="Video source">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === "file"}
+                    className={`${styles.sourceTab} ${sourceMode === "file" ? styles.sourceTabActive : ""}`}
+                    onClick={() => {
+                      setSourceMode("file");
+                      setSelectedExistingVideo(null);
+                    }}
+                  >
+                    Upload Video File
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === "youtube"}
+                    className={`${styles.sourceTab} ${sourceMode === "youtube" ? styles.sourceTabActive : ""}`}
+                    onClick={() => {
+                      setSourceMode("youtube");
+                      setSelectedExistingVideo(null);
+                      setFile(null);
+                    }}
+                  >
+                    YouTube Link
+                  </button>
+                </div>
+
+                {sourceMode === "youtube" ? (
+                  <div>
+                    <div className={styles.ytInputBox}>
+                      <label className={styles.fieldLabel} htmlFor="v2-youtube-url">
+                        Paste a YouTube video or Shorts URL
+                      </label>
+                      <input
+                        id="v2-youtube-url"
+                        className={styles.input}
+                        type="url"
+                        inputMode="url"
+                        placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                        value={youtubeInput}
+                        onChange={(e) => {
+                          setSelectedExistingVideo(null);
+                          setYoutubeInput(e.target.value);
+                        }}
+                      />
+                      {youtubeInput.trim() && !parsedYoutubeId ? (
+                        <p style={{ margin: "0.45rem 0 0", fontSize: "0.8rem", color: "#a11938", fontWeight: 600 }}>
+                          Paste a valid youtube.com/watch, youtu.be, or youtube.com/shorts link.
+                        </p>
+                      ) : fetchingYtMeta ? (
+                        <p style={{ margin: "0.45rem 0 0", fontSize: "0.8rem", color: "#3d6278", fontWeight: 600 }}>
+                          Fetching video title…
+                        </p>
+                      ) : parsedYoutubeId ? (
+                        <p style={{ margin: "0.45rem 0 0", fontSize: "0.8rem", color: "#0b6b49", fontWeight: 600 }}>
+                          ✓ YouTube video detected{youtubeAuthor ? ` · ${youtubeAuthor}` : ""}
+                        </p>
+                      ) : (
+                        <p style={{ margin: "0.45rem 0 0", fontSize: "0.8rem", color: "#527084" }}>
+                          No file upload needed — embeds your YouTube video with comments &amp; USDC bounties right
+                          below it.
+                        </p>
+                      )}
+                    </div>
+
+                    {parsedYoutubeId ? (
+                      <div className={styles.previewBox} style={{ marginTop: "0.85rem", marginBottom: 0 }}>
+                        <div className={styles.ytIframeWrap}>
+                          <iframe
+                            className={styles.ytIframe}
+                            src={youtubeEmbedUrl(parsedYoutubeId, { reviewMode, hookSeconds: 10 })}
+                            title={title || "YouTube preview"}
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                            referrerPolicy="strict-origin-when-cross-origin"
+                            allowFullScreen
+                          />
+                        </div>
+                        <div className={styles.previewBar}>
+                          <span className={styles.previewName}>
+                            YouTube · {youtubeAuthor || parsedYoutubeId}
+                          </span>
+                          <button
+                            type="button"
+                            className={styles.linkBtn}
+                            onClick={() => {
+                              setYoutubeInput("");
+                              setYoutubeAuthor("");
+                            }}
+                          >
+                            Clear link
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : localPreviewUrl || selectedExistingVideo?.blob_url ? (
                   <div className={styles.previewBox}>
-                    <video
-                      className={styles.previewVideo}
-                      src={localPreviewUrl || selectedExistingVideo?.blob_url}
-                      controls
-                      playsInline
-                    />
+                    {extractYouTubeVideoId(selectedExistingVideo?.blob_url) ? (
+                      <div className={styles.ytIframeWrap}>
+                        <iframe
+                          className={styles.ytIframe}
+                          src={youtubeEmbedUrl(extractYouTubeVideoId(selectedExistingVideo?.blob_url), {
+                            reviewMode,
+                            hookSeconds: 10,
+                          })}
+                          title={selectedExistingVideo?.title || "YouTube preview"}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          allowFullScreen
+                        />
+                      </div>
+                    ) : (
+                      <video
+                        className={styles.previewVideo}
+                        src={localPreviewUrl || selectedExistingVideo?.blob_url}
+                        controls
+                        playsInline
+                      />
+                    )}
                     <div className={styles.previewBar}>
                       <span className={styles.previewName}>
                         {file
@@ -1061,12 +1255,16 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
               <div className={styles.videoGrid}>
                 {discoverVideos.slice(0, 4).map((v) => {
                   const shareUrl = videoThreadTarget(v.id).id;
+                  const ytId = extractYouTubeVideoId(v.blob_url);
                   return (
                     <article key={v.id} className={styles.videoCard}>
                       <div className={styles.thumbWrap} onClick={() => openWatchVideo(v)}>
-                        {v.blob_url ? (
+                        {ytId ? (
+                          <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} />
+                        ) : v.blob_url ? (
                           <video className={styles.thumbVideo} src={v.blob_url} muted playsInline preload="metadata" />
                         ) : null}
+                        {ytId ? <span className={styles.ytBadge}>YouTube</span> : null}
                         <div className={styles.thumbPlay}>
                           <span className={styles.playCircle} aria-hidden="true">
                             ▶
@@ -1199,12 +1397,16 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
               {discoverVideos.map((v) => {
                 const shareUrl = videoThreadTarget(v.id).id;
                 const isSelected = activeWatchVideo?.id === v.id;
+                const ytId = extractYouTubeVideoId(v.blob_url);
                 return (
                   <article key={v.id} className={styles.videoCard}>
                     <div className={styles.thumbWrap} onClick={() => openWatchVideo(v)}>
-                      {v.blob_url ? (
+                      {ytId ? (
+                        <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} />
+                      ) : v.blob_url ? (
                         <video className={styles.thumbVideo} src={v.blob_url} muted playsInline preload="metadata" />
                       ) : null}
+                      {ytId ? <span className={styles.ytBadge}>YouTube</span> : null}
                       <div className={styles.thumbPlay}>
                         <span className={styles.playCircle} aria-hidden="true">
                           ▶

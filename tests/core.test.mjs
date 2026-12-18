@@ -38,6 +38,13 @@ import {
 } from "../lib/commentProtocol/embed.js";
 import { flattenProtocolRoots } from "../lib/commentProtocol/constants.js";
 import { resolvePanoramaAssetUrl } from "../lib/panoramaMarket.js";
+import {
+  canonicalYouTubeWatchUrl,
+  extractYouTubeVideoId,
+  isYouTubeUrl,
+  youtubeEmbedUrl,
+  youtubeThumbnailUrl,
+} from "../lib/videoSource.js";
 import { centsToLamports, getPublicSolanaRpcUrl } from "../lib/solana/config.js";
 import {
   EVM_CHAIN_CONFIG,
@@ -556,5 +563,35 @@ describe("Dual-chain ETH & Solana USDC bounty escrow", () => {
       postTokenBalances: [{ owner: "TreasuryPubkey111", mint: solMint, uiTokenAmount: { amount: "26000000" } }],
     });
     assert.equal(delta, 25_000_000n);
+  });
+});
+
+describe("YouTube video link parsing and embed URLs", () => {
+  it("extracts valid 11-char IDs from watch, youtu.be, shorts, live, and embed links", () => {
+    assert.equal(extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"), "dQw4w9WgXcQ");
+    assert.equal(extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?si=abc"), "dQw4w9WgXcQ");
+    assert.equal(extractYouTubeVideoId("https://youtube.com/shorts/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+    assert.equal(extractYouTubeVideoId("https://m.youtube.com/watch?v=dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+    assert.equal(extractYouTubeVideoId("https://www.youtube.com/live/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+    assert.equal(extractYouTubeVideoId("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+    assert.equal(isYouTubeUrl("https://youtu.be/dQw4w9WgXcQ"), true);
+  });
+
+  it("rejects non-YouTube hosts, javascript: URIs, and malformed IDs", () => {
+    assert.equal(extractYouTubeVideoId("https://evil.com/watch?v=dQw4w9WgXcQ"), "");
+    assert.equal(extractYouTubeVideoId("https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ"), "");
+    assert.equal(extractYouTubeVideoId("javascript:alert(1)"), "");
+    assert.equal(extractYouTubeVideoId("https://youtu.be/short"), "");
+    assert.equal(isYouTubeUrl("https://blob.vercel-storage.com/video.mp4"), false);
+  });
+
+  it("builds canonical watch, thumbnail, and privacy-enhanced embed URLs with hook window", () => {
+    assert.equal(canonicalYouTubeWatchUrl("dQw4w9WgXcQ"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    assert.equal(youtubeThumbnailUrl("dQw4w9WgXcQ"), "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+    const hookEmbed = new URL(youtubeEmbedUrl("dQw4w9WgXcQ", { reviewMode: "hook", hookSeconds: 15, startSeconds: 3 }));
+    assert.equal(hookEmbed.origin, "https://www.youtube-nocookie.com");
+    assert.equal(hookEmbed.pathname, "/embed/dQw4w9WgXcQ");
+    assert.equal(hookEmbed.searchParams.get("end"), "15");
+    assert.equal(hookEmbed.searchParams.get("start"), "3");
   });
 });

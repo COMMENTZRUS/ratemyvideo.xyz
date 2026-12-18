@@ -14,6 +14,7 @@ import { SolanaFundButton } from "@/components/SolanaFundButton";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
+import { canonicalYouTubeWatchUrl, extractYouTubeVideoId } from "@/lib/videoSource";
 
 const USDC_PRESETS = [10, 25, 50, 100];
 const TOP_PCT_PRESETS = [10, 20, 25, 50];
@@ -44,6 +45,8 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
   const [step, setStep] = useState(1);
 
   // Step 1: Video upload / selection
+  const [sourceMode, setSourceMode] = useState("file"); // "file" | "youtube"
+  const [youtubeUrl, setYoutubeUrl] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [file, setFile] = useState(null);
@@ -105,6 +108,43 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
       flash?.("error", "Enter a title for your video.");
       return;
     }
+
+    if (sourceMode === "youtube") {
+      const ytId = extractYouTubeVideoId(youtubeUrl);
+      if (!ytId) {
+        flash?.("error", "Paste a valid YouTube link (youtube.com/watch, youtu.be, or Shorts).");
+        return;
+      }
+      setUploading(true);
+      flash?.("", "");
+      try {
+        const vRes = await fetch("/api/videos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            youtubeUrl: canonicalYouTubeWatchUrl(ytId),
+            title: title.trim(),
+            description: description.trim(),
+          }),
+        });
+        const vJson = await vRes.json().catch(() => ({}));
+        if (!vRes.ok || !vJson.video) {
+          throw new Error(vJson.error || "Failed to link YouTube video");
+        }
+        setSelectedVideo(vJson.video);
+        setYoutubeUrl("");
+        onPublished?.();
+        flash?.("ok", "YouTube video linked! Now set your USDC bounty terms.");
+        setStep(2);
+      } catch (err) {
+        flash?.("error", err?.message || "Could not link YouTube video");
+      } finally {
+        setUploading(false);
+      }
+      return;
+    }
+
     if (!file) {
       flash?.("error", "Drop or choose a video file (.mp4, .webm, .mov, or .mkv).");
       return;
@@ -378,64 +418,99 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
         })}
       </div>
 
-      {/* STEP 1: DRAG & DROP VIDEO UPLOAD */}
+      {/* STEP 1: DRAG & DROP VIDEO UPLOAD OR YOUTUBE LINK */}
       {step === 1 ? (
         <div>
           <form onSubmit={handleStep1Upload}>
-            <div className="field">
-              <label htmlFor="wiz-file">Drop your video here</label>
-              <div
-                className={dragging ? "video-dropzone video-dropzone--active" : "video-dropzone"}
-                role="button"
-                tabIndex={0}
-                onClick={() => fileInputRef.current?.click()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    fileInputRef.current?.click();
-                  }
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragging(false);
-                  const dropped = e.dataTransfer?.files?.[0];
-                  if (dropped) acceptDroppedFile(dropped);
-                }}
+            <div className="cta-row" style={{ marginBottom: "0.75rem" }}>
+              <button
+                type="button"
+                className={sourceMode === "file" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
+                onClick={() => setSourceMode("file")}
               >
-                <input
-                  ref={fileInputRef}
-                  id="wiz-file"
-                  type="file"
-                  accept="video/mp4,video/webm,video/quicktime,.mkv"
-                  style={{ display: "none" }}
-                  onChange={(e) => acceptDroppedFile(e.target.files?.[0] || null)}
-                />
-                {file ? (
-                  <>
-                    <strong style={{ fontSize: "0.96rem", color: "#12587c" }}>
-                      ✓ {file.name} ({formatFileSizeMb(file.size)})
-                    </strong>
-                    <span className="muted" style={{ fontSize: "0.82rem" }}>
-                      Click or drag another file to replace
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <strong style={{ fontSize: "1rem", color: "#12587c" }}>
-                      Drag &amp; drop your video file here, or click to browse
-                    </strong>
-                    <span className="muted" style={{ fontSize: "0.83rem" }}>
-                      Supports .mp4, .webm, .mov, .mkv — up to 500 MB
-                    </span>
-                  </>
-                )}
-              </div>
+                Upload Video File
+              </button>
+              <button
+                type="button"
+                className={sourceMode === "youtube" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
+                onClick={() => setSourceMode("youtube")}
+              >
+                YouTube Link
+              </button>
             </div>
+
+            {sourceMode === "youtube" ? (
+              <div className="field">
+                <label htmlFor="wiz-yt-url">YouTube video or Shorts URL</label>
+                <input
+                  id="wiz-yt-url"
+                  type="url"
+                  placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                  value={youtubeUrl}
+                  onChange={(e) => setYoutubeUrl(e.target.value)}
+                />
+                {youtubeUrl.trim() && !extractYouTubeVideoId(youtubeUrl) ? (
+                  <p className="muted" style={{ color: "#a11938", margin: "0.35rem 0 0", fontSize: "0.82rem" }}>
+                    Enter a valid youtube.com/watch, youtu.be, or youtube.com/shorts link.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <div className="field">
+                <label htmlFor="wiz-file">Drop your video here</label>
+                <div
+                  className={dragging ? "video-dropzone video-dropzone--active" : "video-dropzone"}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => fileInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragging(false);
+                    const dropped = e.dataTransfer?.files?.[0];
+                    if (dropped) acceptDroppedFile(dropped);
+                  }}
+                >
+                  <input
+                    ref={fileInputRef}
+                    id="wiz-file"
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime,.mkv"
+                    style={{ display: "none" }}
+                    onChange={(e) => acceptDroppedFile(e.target.files?.[0] || null)}
+                  />
+                  {file ? (
+                    <>
+                      <strong style={{ fontSize: "0.96rem", color: "#12587c" }}>
+                        ✓ {file.name} ({formatFileSizeMb(file.size)})
+                      </strong>
+                      <span className="muted" style={{ fontSize: "0.82rem" }}>
+                        Click or drag another file to replace
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <strong style={{ fontSize: "1rem", color: "#12587c" }}>
+                        Drag &amp; drop your video file here, or click to browse
+                      </strong>
+                      <span className="muted" style={{ fontSize: "0.83rem" }}>
+                        Supports .mp4, .webm, .mov, .mkv — up to 500 MB
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="grid-2">
               <div className="field">
