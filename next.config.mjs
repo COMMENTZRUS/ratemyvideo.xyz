@@ -12,7 +12,7 @@ const cspHeader = [
   "media-src 'self' blob: https:",
   "font-src 'self' data: https:",
   "connect-src 'self' https: wss:",
-  "frame-src 'self' https://www.commentprotocol.com https://commentprotocol.com https://auth.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com",
+  "frame-src 'self' https://www.commentprotocol.com https://commentprotocol.com https://www.youtube.com https://www.youtube-nocookie.com https://auth.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

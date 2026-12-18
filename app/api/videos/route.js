@@ -5,10 +5,12 @@ import { createVideo, listVideosForUser, updateVideoPanoramaId } from "@/lib/db/
 import { uploadAndRegisterPanoramaVideo } from "@/lib/panorama/server";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import { isSafeVideoBlobUrl, parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
+import { canonicalYouTubeWatchUrl, extractYouTubeVideoId } from "@/lib/videoSource";
 
 const postSchema = z.object({
-  storageKey: z.string().trim().min(1).max(300),
+  storageKey: z.string().trim().max(300).optional().default(""),
   blobUrl: z.string().trim().max(4000).optional().default(""),
+  youtubeUrl: z.string().trim().max(500).optional().default(""),
   title: z.string().trim().min(1, "Video title is required").max(500),
   description: z.string().max(5000).optional().default(""),
   mimeType: z.string().max(120).optional().default("video/mp4"),
@@ -41,31 +43,50 @@ export async function POST(req) {
   if (!parsed.ok) return parsed.response;
   const body = parsed.data;
 
-  // Ensure storageKey belongs to this user
   const expectedPrefix = `rmv/${session.userId}/`;
-  if (!body.storageKey.startsWith(expectedPrefix) || body.storageKey.includes("..")) {
-    return NextResponse.json({ error: "Invalid storageKey for current user" }, { status: 400 });
-  }
-  if (body.blobUrl && !isSafeVideoBlobUrl(body.blobUrl)) {
-    return NextResponse.json({ error: "blobUrl must be a valid https:// URL" }, { status: 400 });
+  let finalStorageKey = body.storageKey;
+  let finalBlobUrl = body.blobUrl;
+  let isYouTube = false;
+
+  if (body.youtubeUrl) {
+    const ytId = extractYouTubeVideoId(body.youtubeUrl);
+    if (!ytId) {
+      return NextResponse.json(
+        { error: "Invalid YouTube link. Use a youtube.com/watch, youtu.be, or Shorts URL." },
+        { status: 400 },
+      );
+    }
+    isYouTube = true;
+    finalStorageKey = `${expectedPrefix}youtube/${ytId}-${Date.now()}`;
+    finalBlobUrl = canonicalYouTubeWatchUrl(ytId);
+  } else {
+    // Ensure storageKey belongs to this user
+    if (!finalStorageKey || !finalStorageKey.startsWith(expectedPrefix) || finalStorageKey.includes("..")) {
+      return NextResponse.json({ error: "Invalid storageKey for current user" }, { status: 400 });
+    }
+    if (finalBlobUrl && !isSafeVideoBlobUrl(finalBlobUrl)) {
+      return NextResponse.json({ error: "blobUrl must be a valid https:// URL" }, { status: 400 });
+    }
   }
 
   let video = await createVideo({
     userId: session.userId,
-    storageKey: body.storageKey,
-    blobUrl: body.blobUrl,
+    storageKey: finalStorageKey,
+    blobUrl: finalBlobUrl,
     title: body.title,
     description: body.description,
   });
 
-  const panorama = await uploadAndRegisterPanoramaVideo({
-    rmvVideoId: video.id,
-    title: body.title,
-    filename: body.filename || "upload.mp4",
-    mimeType: body.mimeType,
-    dataBase64: body.dataBase64,
-    fallbackSourceUrl: body.blobUrl || "",
-  });
+  const panorama = isYouTube
+    ? { ok: false, skipped: true, reason: "youtube_embed" }
+    : await uploadAndRegisterPanoramaVideo({
+        rmvVideoId: video.id,
+        title: body.title,
+        filename: body.filename || "upload.mp4",
+        mimeType: body.mimeType,
+        dataBase64: body.dataBase64,
+        fallbackSourceUrl: finalBlobUrl || "",
+      });
 
   if (panorama.ok && panorama.panoramaVideoId) {
     const updated = await updateVideoPanoramaId(video.id, session.userId, panorama.panoramaVideoId);

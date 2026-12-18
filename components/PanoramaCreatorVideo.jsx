@@ -10,6 +10,11 @@ import {
   resolvePanoramaAssetUrl,
 } from "@/lib/panoramaMarket";
 import { hookClipUrl } from "@/lib/rmv/hookClip";
+import {
+  canonicalYouTubeWatchUrl,
+  extractYouTubeVideoId,
+  youtubeEmbedUrl,
+} from "@/lib/videoSource";
 
 const MILESTONES = [
   { m: "q25", at: 0.25 },
@@ -35,15 +40,101 @@ function buildFallbackManifest({ fallbackBlobUrl, title, reviewMode, hookSeconds
   };
 }
 
+function YouTubePlayerFrame({
+  videoId,
+  title = "",
+  reviewMode = "full",
+  hookSeconds = 10,
+  compact = false,
+  seekToSeconds = null,
+}) {
+  const isHookMode = reviewMode === "hook";
+  const hookLimit = Math.min(120, Math.max(3, Number(hookSeconds) || 10));
+  const embedSrc = youtubeEmbedUrl(videoId, {
+    reviewMode,
+    hookSeconds: hookLimit,
+    startSeconds: seekToSeconds,
+  });
+  const watchHref = canonicalYouTubeWatchUrl(videoId);
+
+  return (
+    <div
+      style={{
+        margin: compact ? "0.5rem 0" : "0.75rem 0 1rem",
+        maxWidth: compact ? 520 : 720,
+        border: "1px solid rgba(102, 148, 174, 0.35)",
+        borderRadius: 12,
+        overflow: "hidden",
+        background: "#111820",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 8,
+          padding: "0.4rem 0.7rem",
+          fontSize: "0.78rem",
+          color: "#dbe8f2",
+          background: "#1c2a36",
+        }}
+      >
+        <span>
+          YouTube · {title || "Video"}
+          {isHookMode ? ` · Hook clip (0:00–0:${String(hookLimit).padStart(2, "0")})` : ""}
+        </span>
+        <a
+          href={watchHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ color: "#93d5ff", fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap" }}
+        >
+          YouTube ↗
+        </a>
+      </div>
+      <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#000" }}>
+        <iframe
+          key={`${videoId}-${seekToSeconds ?? "init"}-${reviewMode}-${hookLimit}`}
+          src={embedSrc}
+          title={title || "YouTube video"}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          referrerPolicy="strict-origin-when-cross-origin"
+          allowFullScreen
+        />
+      </div>
+    </div>
+  );
+}
+
 /**
  * Resilient creator video player:
+ * - Renders official privacy-enhanced YouTube embeds when fallbackBlobUrl is a YouTube link
  * - Tries Panorama playback (panoramaVideoId -> rmvVideoId -> initialManifest)
  * - Seamlessly falls back to direct Vercel Blob playback if Panorama is unavailable
  * - Enforces hook-only window (`reviewMode === "hook"`, `hookSeconds`)
  * - Never unmounts on end (shows Replay button)
  * - Auto-skips ads on media error so broken ad creatives never deadlock playback
  */
-export default function PanoramaCreatorVideo({
+export default function PanoramaCreatorVideo(props) {
+  const youtubeId = extractYouTubeVideoId(props.fallbackBlobUrl);
+  if (youtubeId) {
+    return (
+      <YouTubePlayerFrame
+        videoId={youtubeId}
+        title={props.title}
+        reviewMode={props.reviewMode}
+        hookSeconds={props.hookSeconds}
+        compact={props.compact}
+        seekToSeconds={props.seekToSeconds}
+      />
+    );
+  }
+  return <PanoramaCreatorVideoInner {...props} />;
+}
+
+function PanoramaCreatorVideoInner({
   panoramaVideoId = "",
   rmvVideoId = "",
   fallbackBlobUrl = "",
