@@ -259,7 +259,7 @@ function DashboardInner() {
         const accessToken = (await privy.getAccessToken?.()) || "";
         await createServerSession({
           privyUserId,
-          email: privy.user?.email?.address ?? "",
+          email: privy.user?.email?.address || privy.user?.google?.email || "",
           wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
           accessToken,
         });
@@ -300,7 +300,7 @@ function DashboardInner() {
         const accessToken = (await privy.getAccessToken?.()) || "";
         await createServerSession({
           privyUserId: privy.user.id,
-          email: privy.user.email?.address ?? "",
+          email: privy.user.email?.address || privy.user.google?.email || "",
           wallet: solanaWallets[0]?.address || privy.user.wallet?.address || "",
           accessToken,
         });

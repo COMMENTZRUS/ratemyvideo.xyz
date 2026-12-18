@@ -18,7 +18,7 @@ import { canonicalYouTubeWatchUrl, extractYouTubeVideoId } from "@/lib/videoSour
 
 const USDC_PRESETS = [10, 25, 50, 100];
 const TOP_PCT_PRESETS = [10, 20, 25, 50];
-const TOP_COUNT_PRESETS = [10, 20, 40];
+const TOP_COUNT_PRESETS = [10, 20, 40, 100];
 
 function titleFromFilename(filename) {
   return String(filename || "")
