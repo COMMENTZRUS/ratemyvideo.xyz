@@ -16,7 +16,7 @@ const STEPS = [
   {
     num: 2,
     title: "Creator sets a USDC bounty & locks it in the escrow vault",
-    body: "Choose a pool (for example, $10, $25, $50, or $100 in USDC) and pick who wins (Top 10, Top 20, or Top 40 commenters). Funding locks the digital dollars into RateMyVideo's escrow vault.",
+    body: "Choose a pool (for example, $10, $25, $50, or $100 in USDC) and pick who wins (Top 10, Top 20, Top 40, or Top 100 commenters). Funding locks the digital dollars into RateMyVideo's escrow vault.",
   },
   {
     num: 3,

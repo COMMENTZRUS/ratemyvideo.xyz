@@ -40,9 +40,10 @@ const RAIL_OPTIONS = [
 ];
 
 const RULE_OPTIONS = [
-  { id: "top10", label: "Top 10 commenters", type: "count", count: 10, pct: 100 },
-  { id: "top20", label: "Top 20 commenters", type: "count", count: 20, pct: 100 },
-  { id: "top40", label: "Top 40 commenters", type: "count", count: 40, pct: 100 },
+  { id: "top10", label: "Top 10", summary: "top 10 commenters", type: "count", count: 10, pct: 100 },
+  { id: "top20", label: "Top 20", summary: "top 20 commenters", type: "count", count: 20, pct: 100 },
+  { id: "top40", label: "Top 40", summary: "top 40 commenters", type: "count", count: 40, pct: 100 },
+  { id: "top100", label: "Top 100", summary: "top 100 commenters", type: "count", count: 100, pct: 100 },
 ];
 
 function titleFromFilename(filename) {
@@ -236,7 +237,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
         const accessToken = (await privy.getAccessToken?.()) || "";
         await createServerSession({
           privyUserId,
-          email: privy.user?.email?.address ?? "",
+          email: privy.user?.email?.address || privy.user?.google?.email || "",
           wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
           accessToken,
         });
@@ -270,7 +271,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
         const accessToken = (await privy.getAccessToken?.()) || "";
         await createServerSession({
           privyUserId: privy.user.id,
-          email: privy.user.email?.address ?? "",
+          email: privy.user.email?.address || privy.user.google?.email || "",
           wallet: solanaWallets[0]?.address || privy.user.wallet?.address || "",
           accessToken,
         });
@@ -1093,7 +1094,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                         <strong className={styles.receiptStrong}>
                           ${(feeSplit.netPoolCents / 100).toFixed(2)} USDC
                         </strong>{" "}
-                        split across <strong>{selectedRule.label.toLowerCase()}</strong> ({selectedRail.label})
+                        split across <strong>{selectedRule.summary}</strong> ({selectedRail.label})
                       </span>
                       <span style={{ opacity: 0.8 }}>
                         ${(feeSplit.platformFeeCents / 100).toFixed(2)} fee ({PLATFORM_FEE_PERCENT}%)
