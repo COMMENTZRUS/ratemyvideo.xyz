@@ -582,6 +582,9 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
         </nav>
 
         <div className={styles.authArea}>
+          <Link href="/about" className={`${styles.btnSecondary} ${styles.btnSm}`}>
+            About
+          </Link>
           {sessionUser ? (
             <>
               <span className={styles.authPill} title={accountLabel}>
@@ -1331,8 +1334,9 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
 
       {/* Minimal footer */}
       <footer className={styles.v2Footer}>
-        <span>ratemyvideo.xyz · Upload a video, reward the sharpest comments.</span>
+        <span>ratemyvideo.xyz · Drop a video. Pay for instant feedback.</span>
         <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
+          <Link href="/about">About</Link>
           <Link href="/dashboard">Advanced Studio</Link>
           <Link href="/discover">Discover</Link>
           <Link href="/demo">Demo</Link>
