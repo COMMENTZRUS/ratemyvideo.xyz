@@ -18,7 +18,7 @@ import { canonicalYouTubeWatchUrl, extractYouTubeVideoId } from "@/lib/videoSour
 
 const USDC_PRESETS = [10, 25, 50, 100];
 const TOP_PCT_PRESETS = [10, 20, 25, 50];
-const TOP_COUNT_PRESETS = [1, 3, 5, 10];
+const TOP_COUNT_PRESETS = [10, 20, 40];
 
 function titleFromFilename(filename) {
   return String(filename || "")
@@ -63,9 +63,9 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
   const [solanaNetwork, setSolanaNetwork] = useState("devnet");
   const [evmChainId, setEvmChainId] = useState(8453);
   const [bountyDollars, setBountyDollars] = useState(25);
-  const [payoutRuleType, setPayoutRuleType] = useState("percent"); // "percent" | "count"
+  const [payoutRuleType, setPayoutRuleType] = useState("count"); // "percent" | "count"
   const [topPct, setTopPct] = useState(20);
-  const [topCount, setTopCount] = useState(3);
+  const [topCount, setTopCount] = useState(10);
   const [reviewerTarget, setReviewerTarget] = useState(10);
   const [termsNote, setTermsNote] = useState("");
   const [publishing, setPublishing] = useState(false);

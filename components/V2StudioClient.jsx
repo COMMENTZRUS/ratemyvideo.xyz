@@ -40,9 +40,9 @@ const RAIL_OPTIONS = [
 ];
 
 const RULE_OPTIONS = [
-  { id: "top3", label: "Top 3 comments", type: "count", count: 3, pct: 30 },
-  { id: "top20", label: "Top 20%", type: "percent", count: 2, pct: 20 },
-  { id: "top1", label: "Best comment wins", type: "count", count: 1, pct: 10 },
+  { id: "top10", label: "Top 10 commenters", type: "count", count: 10, pct: 100 },
+  { id: "top20", label: "Top 20 commenters", type: "count", count: 20, pct: 100 },
+  { id: "top40", label: "Top 40 commenters", type: "count", count: 40, pct: 100 },
 ];
 
 function titleFromFilename(filename) {
@@ -122,7 +122,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
   const [bountyDollars, setBountyDollars] = useState(25);
   const [customAmount, setCustomAmount] = useState("");
   const [railId, setRailId] = useState("solana");
-  const [ruleId, setRuleId] = useState("top3");
+  const [ruleId, setRuleId] = useState("top10");
 
   // Publishing progress
   const [busyStage, setBusyStage] = useState("");
@@ -527,7 +527,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
         body: JSON.stringify({
           videoId: targetVideo.id,
           goals: prompt.trim() || selectedRule.label,
-          reviewerTarget: 10,
+          reviewerTarget: selectedRule.count,
           templateSlug: "general",
           reviewMode,
           hookSeconds: 10,
