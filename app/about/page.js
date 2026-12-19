@@ -26,7 +26,7 @@ const STEPS = [
   {
     num: 4,
     title: "Anti-spam quality scoring ranks the most helpful reviews",
-    body: "Instead of rewarding lazy \"5/5 great video!\" spam, RateMyVideo evaluates depth, specificity, completeness, and reviewer track record so genuinely thoughtful critics rise to the top.",
+    body: "Instead of rewarding lazy spam like \"5/5 great video!\", RateMyVideo evaluates depth, specificity, completeness, and reviewer track record so genuinely thoughtful critics rise to the top.",
   },
   {
     num: 5,
