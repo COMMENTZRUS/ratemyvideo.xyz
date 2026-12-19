@@ -9,7 +9,11 @@ import {
 } from "@/lib/db/repositories";
 import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target.js";
-import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
+import {
+  PLATFORM_FEE_BPS,
+  computeBountyFeeSplit,
+  rankReviewsForBounty,
+} from "@/lib/rmv/bountyScoring.js";
 
 export async function GET(req, context) {
   if (!checkRateLimit(rateLimitKey(req, "rmv_req_public"), 120, 60_000)) {
@@ -33,7 +37,8 @@ export async function GET(req, context) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const reviews = (await listPublicReviewsForRequest(id)) || [];
+  const rawReviews = (await listPublicReviewsForRequest(id)) || [];
+  const rankedReviews = rankReviewsForBounty(rawReviews);
   const rawBounty = await getLatestBountyForRequest(id);
   const feeSplit = rawBounty
     ? computeBountyFeeSplit(
@@ -61,6 +66,7 @@ export async function GET(req, context) {
     : null;
 
   return NextResponse.json({
+    isOwner,
     request: {
       id: request.id,
       videoId: request.video_id || request.videoId,
@@ -76,7 +82,7 @@ export async function GET(req, context) {
       status: request.status,
       createdAt: request.created_at || request.createdAt,
     },
-    reviews: reviews.map((r) => ({
+    reviews: rankedReviews.map((r) => ({
       id: r.id,
       reviewerHandle: r.reviewer_handle || "reviewer",
       body: r.body,
@@ -87,6 +93,10 @@ export async function GET(req, context) {
       protocolCid: r.protocol_cid || r.protocolCid || "",
       commitmentStatus: r.commitment_status || r.commitmentStatus || "",
       solanaCommitTx: r.solana_commit_tx || r.solanaCommitTx || "",
+      aiScore: Number(r.ranking_score || 0),
+      aiRank: r.ai_rank,
+      finalRank: r.final_rank,
+      creatorRank: r.creator_rank ?? null,
       createdAt: r.created_at || r.createdAt,
     })),
     bounty,

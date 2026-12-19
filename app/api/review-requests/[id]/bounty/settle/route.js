@@ -14,8 +14,20 @@ export async function POST(req, context) {
   if (kyc.status !== "approved") {
     return NextResponse.json({ error: "KYC approval required before settlement." }, { status: 403 });
   }
+  let body = {};
+  try {
+    body = await req.json();
+  } catch {
+    body = {};
+  }
+  const orderedReviewIds = Array.isArray(body?.orderedReviewIds) ? body.orderedReviewIds : null;
+
   const { id } = await context.params;
-  const result = await settleBounty({ creatorUserId: session.userId, reviewRequestId: id });
+  const result = await settleBounty({
+    creatorUserId: session.userId,
+    reviewRequestId: id,
+    orderedReviewIds,
+  });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
   return NextResponse.json({
     ...result,
