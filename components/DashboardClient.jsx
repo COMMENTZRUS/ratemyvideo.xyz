@@ -835,9 +835,20 @@ function DashboardInner() {
           )}
         </div>
         {sessionUser ? (
-          <button type="button" className="btn btn-cta-xl" onClick={openAddNewVideo}>
-            + Add New Video
-          </button>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.5rem" }}>
+            <Link href="/?view=mine" className="btn btn-secondary btn-sm">
+              My Links{videos.length > 0 ? ` (${videos.length})` : ""}
+            </Link>
+            <Link href="/profile" className="btn btn-secondary btn-sm">
+              Profile &amp; DMs
+            </Link>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
+              Sign out
+            </button>
+            <button type="button" className="btn btn-cta-xl" onClick={openAddNewVideo}>
+              + Add New Video
+            </button>
+          </div>
         ) : (
           <button
             type="button"

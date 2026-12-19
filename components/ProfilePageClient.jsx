@@ -24,7 +24,20 @@ export function ProfilePageClient() {
   const [credibility, setCredibility] = useState(0);
   const [myVideos, setMyVideos] = useState([]);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [banner, setBanner] = useState({ type: "", text: "" });
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      await fetch("/api/auth/session", { method: "DELETE", credentials: "include" });
+      if (typeof window !== "undefined") {
+        window.location.href = "/";
+      }
+    } finally {
+      setSigningOut(false);
+    }
+  }
 
   const flash = useCallback((type, text) => {
     setBanner({ type, text });
@@ -136,12 +149,20 @@ export function ProfilePageClient() {
                 </div>
               </div>
               <div className="cta-row">
-                <Link href="/" className="btn btn-primary btn-sm">
-                  + Post Video
+                <Link href="/?view=mine" className="btn btn-secondary btn-sm">
+                  My Links
                 </Link>
                 <Link href="/dashboard" className="btn btn-secondary btn-sm">
-                  Advanced Studio
+                  Dashboard
                 </Link>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleSignOut}
+                  disabled={signingOut}
+                >
+                  {signingOut ? "Signing out…" : "Sign out"}
+                </button>
               </div>
             </div>
           </section>
