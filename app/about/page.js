@@ -103,7 +103,6 @@ export default function AboutPage() {
 
       {/* Hero */}
       <section className={styles.hero}>
-        <span className={styles.heroPill}>Plain-English Money Guide</span>
         <h1 className={styles.heroTitle}>How Stablecoins Move Through RateMyVideo</h1>
         <p className={styles.heroSub}>
           An illustrated, zero-jargon explainer showing how digital dollars (USDC) flow from a creator&apos;s video
