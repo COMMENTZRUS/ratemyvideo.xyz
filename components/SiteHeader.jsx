@@ -175,11 +175,11 @@ export function SiteHeader({
             onClick={onSignIn}
             disabled={syncingAuth}
           >
-            {syncingAuth ? "Connecting…" : "Sign in"}
+            {syncingAuth ? "Connecting…" : "Creator Sign In"}
           </button>
         ) : (
           <Link href="/?signin=1" className={styles.btnPrimary}>
-            Sign in
+            Creator Sign In
           </Link>
         )}
       </div>

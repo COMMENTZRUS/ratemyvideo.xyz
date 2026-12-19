@@ -165,8 +165,11 @@ export function CommentProtocolEmbed({
             className={mode === "domain" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
             onClick={() => setMode("domain")}
           >
-            Domain pool &amp; post
+            Domain pool &amp; Tipping
           </button>
+          <span className="muted" style={{ fontSize: "0.75rem" }}>
+            Commenters sign in &amp; tip with Comment Protocol below
+          </span>
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
@@ -250,7 +253,7 @@ export function CommentProtocolEmbed({
         src={iframeSrc}
         title={title}
         loading="lazy"
-        allow="clipboard-write"
+        allow="clipboard-write; publickey-credentials-get"
         style={{
           width: "100%",
           minHeight: `${clampedInitialHeight}px`,

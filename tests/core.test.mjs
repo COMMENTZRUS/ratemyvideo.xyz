@@ -69,6 +69,12 @@ import {
   listUserDmThreads,
   sendDmMessage,
 } from "../lib/db/dmRepositories.js";
+import {
+  buildTipExplorerUrl,
+  getTipSummary,
+  recordUsdcTip,
+  resolveRecipientTipWallets,
+} from "../lib/db/tipRepositories.js";
 import { centsToLamports, getPublicSolanaRpcUrl } from "../lib/solana/config.js";
 import {
   EVM_CHAIN_CONFIG,
@@ -826,5 +832,93 @@ describe("Public/private video links, one-time access codes, and direct messages
     });
     assert.equal(batch.ok, true);
     assert.equal(batch.codes.length, 2);
+  });
+});
+
+describe("Direct USDC tipping (Solana SPL USDC & Ethereum/Base ERC20 USDC)", () => {
+  it("resolves claimable tip wallets (rejecting executable Solana program IDs), records tips once, and summarizes totals", async () => {
+    const db = getStore();
+    const recipientId = "usr_tip_recipient_1";
+    const validSolWallet = "AhfHKkMaqAxjNFQet2LdNzEKqTegYA4Wf82iYRSsKiP6";
+    const validEvmWallet = "0x3333333333333333333333333333333333333333";
+
+    db.users.push({ id: recipientId, privyUserId: "privy_tip_1", email: "", wallet: validEvmWallet });
+    db.payoutAccounts.push(
+      // Executable program ID must be ignored
+      {
+        id: "pay_bad_prog",
+        userId: recipientId,
+        handle: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        status: "active",
+        is_default: true,
+      },
+      {
+        id: "pay_good_sol",
+        userId: recipientId,
+        handle: validSolWallet,
+        status: "active",
+        is_default: false,
+      },
+    );
+
+    const wallets = await resolveRecipientTipWallets(recipientId);
+    assert.equal(wallets.solanaWallet, validSolWallet);
+    assert.equal(wallets.evmWallet, validEvmWallet);
+
+    const first = await recordUsdcTip({
+      fromUserId: "usr_tipper_1",
+      toUserId: recipientId,
+      videoId: "vid_tip_1",
+      amountCents: 500,
+      chainFamily: "solana",
+      network: "mainnet-beta",
+      toWallet: validSolWallet,
+      txRef: "5TipSigUniqueSolana123456789",
+      note: "Awesome hook breakdown!",
+    });
+    assert.equal(first.ok, true);
+    assert.ok(first.tip.explorerUrl.startsWith("https://solscan.io/tx/5TipSigUniqueSolana123456789"));
+
+    // Duplicate txRef must be rejected
+    const replay = await recordUsdcTip({
+      fromUserId: "usr_tipper_1",
+      toUserId: recipientId,
+      videoId: "vid_tip_1",
+      amountCents: 500,
+      chainFamily: "solana",
+      network: "mainnet-beta",
+      toWallet: validSolWallet,
+      txRef: "5TipSigUniqueSolana123456789",
+    });
+    assert.equal(replay.ok, false);
+
+    // Executable program ID destination must be rejected
+    const badDest = await recordUsdcTip({
+      toUserId: recipientId,
+      videoId: "vid_tip_1",
+      amountCents: 500,
+      chainFamily: "solana",
+      toWallet: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      txRef: "5TipSigDifferent123456789",
+    });
+    assert.equal(badDest.ok, false);
+
+    const second = await recordUsdcTip({
+      toUserId: recipientId,
+      videoId: "vid_tip_1",
+      amountCents: 1000,
+      chainFamily: "evm",
+      chainId: 8453,
+      toWallet: validEvmWallet,
+      txRef: "0xabcdef1234567890abcdef1234567890abcdef12",
+    });
+    assert.equal(second.ok, true);
+    assert.ok(
+      buildTipExplorerUrl({ chainFamily: "evm", chainId: 8453, txRef: "0xabc" }).includes("basescan.org"),
+    );
+
+    const summary = await getTipSummary({ videoId: "vid_tip_1" });
+    assert.equal(summary.totalCents, 1500);
+    assert.equal(summary.count, 2);
   });
 });
