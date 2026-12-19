@@ -70,6 +70,29 @@
   box-shadow: 0 12px 24px rgba(11, 111, 184, 0.32);
 }
 
+.btnWhite {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.72rem 1.45rem;
+  border-radius: 999px;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: #0b3a5e;
+  text-decoration: none;
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 12px 28px rgba(10, 62, 114, 0.18);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.btnWhite:hover {
+  transform: translateY(-1px);
+  background: #f5fbff;
+  box-shadow: 0 16px 34px rgba(10, 62, 114, 0.24);
+}
+
 .btnSecondary {
   display: inline-flex;
   align-items: center;

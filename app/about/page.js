@@ -95,13 +95,6 @@ export default function AboutPage() {
           <span>ratemyvideo.xyz</span>
         </Link>
         <div className={styles.navActions}>
-          <a
-            href="/guides/How-Stablecoins-Move-Through-RateMyVideo.pdf"
-            download="How-Stablecoins-Move-Through-RateMyVideo.pdf"
-            className={styles.btnSecondary}
-          >
-            Download PDF
-          </a>
           <Link href="/" className={styles.btnPrimary}>
             + Post a Video
           </Link>
@@ -117,17 +110,9 @@ export default function AboutPage() {
           bounty into reviewers&apos; wallets—fast, fairly, and transparently.
         </p>
         <div className={styles.heroCtas}>
-          <Link href="/" className={styles.btnPrimary}>
+          <Link href="/" className={styles.btnWhite}>
             Drop a Video Now →
           </Link>
-          <a
-            href="/guides/How-Stablecoins-Move-Through-RateMyVideo.pdf"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={styles.btnSecondary}
-          >
-            Open Printable PDF ↗
-          </a>
         </div>
       </section>
 
@@ -158,7 +143,7 @@ export default function AboutPage() {
             <div className={styles.statLbl}>Flat 3.5% platform fee keeps the lights on</div>
           </div>
           <div className={styles.statBox}>
-            <div className={styles.statBig}>2 Fast Rails</div>
+            <div className={styles.statBig}>Really Fast Rails</div>
             <div className={styles.statLbl}>Works with Solana USDC &amp; Base / Ethereum USDC</div>
           </div>
         </div>
@@ -508,12 +493,6 @@ export default function AboutPage() {
           <Link href="/">Home</Link>
           <Link href="/dashboard">Advanced Studio</Link>
           <Link href="/discover">Discover</Link>
-          <a
-            href="/guides/How-Stablecoins-Move-Through-RateMyVideo.pdf"
-            download="How-Stablecoins-Move-Through-RateMyVideo.pdf"
-          >
-            Download PDF
-          </a>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
         </div>
