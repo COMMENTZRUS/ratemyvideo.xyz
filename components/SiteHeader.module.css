@@ -19,12 +19,12 @@
 .brandGroup {
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
   text-decoration: none;
   color: #0e2536;
-  font-weight: 800;
-  font-size: 0.96rem;
-  letter-spacing: -0.025em;
+  font-weight: 900;
+  font-size: 0.92rem;
+  letter-spacing: -0.03em;
+  line-height: 0.96;
   white-space: nowrap;
 }
 
@@ -33,13 +33,11 @@
   color: #0b6399;
 }
 
-.brandDot {
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #0ea5e9 0%, #10b981 100%);
-  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.22);
-  flex-shrink: 0;
+.brandWordmark {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 0.95;
 }
 
 .segmented {
