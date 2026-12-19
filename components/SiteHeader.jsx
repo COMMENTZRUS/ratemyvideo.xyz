@@ -62,14 +62,18 @@ export function SiteHeader({
   return (
     <header className={styles.topbar}>
       {onSelectView ? (
-        <Link href="/" className={styles.brandGroup} onClick={() => onSelectView("post")}>
-          <span className={styles.brandDot} aria-hidden="true" />
-          <span>ratemyvideo.xyz</span>
+        <Link href="/" className={styles.brandGroup} onClick={() => onSelectView("post")} aria-label="ratemyvideo">
+          <span className={styles.brandWordmark}>
+            <span>ratemy</span>
+            <span>video</span>
+          </span>
         </Link>
       ) : (
-        <Link href="/" className={styles.brandGroup}>
-          <span className={styles.brandDot} aria-hidden="true" />
-          <span>ratemyvideo.xyz</span>
+        <Link href="/" className={styles.brandGroup} aria-label="ratemyvideo">
+          <span className={styles.brandWordmark}>
+            <span>ratemy</span>
+            <span>video</span>
+          </span>
         </Link>
       )}
 
