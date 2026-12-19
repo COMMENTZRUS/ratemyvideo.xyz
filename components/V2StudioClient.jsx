@@ -133,12 +133,15 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
   const [reviewMode, setReviewMode] = useState("full"); // "full" | "hook"
   const lastFetchedYtRef = useRef("");
 
-  // Step 2 bounty state
+  // Step 2 bounty & visibility state
+  const [visibility, setVisibility] = useState("public"); // "public" | "private"
+  const [requireAccessCode, setRequireAccessCode] = useState(true);
   const [bountyDollars, setBountyDollars] = useState(25);
   const [customAmount, setCustomAmount] = useState("");
   const [railId, setRailId] = useState("solana");
   const [ruleId, setRuleId] = useState("top10");
   const [splitMode, setSplitMode] = useState("equal"); // "equal" | "weighted"
+  const [generatingCode, setGeneratingCode] = useState(false);
 
   // Publishing progress
   const [busyStage, setBusyStage] = useState("");
@@ -526,18 +529,43 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
         setFile(null);
       }
 
-      // 2. Make video public
-      setBusyStage("Publishing shareable link…");
+      // 2. Save public/private visibility & optional one-time code gate
+      const isPublicLink = visibility === "public";
+      const codeGated = !isPublicLink && requireAccessCode;
+      setBusyStage(isPublicLink ? "Publishing public video link…" : "Creating private video link…");
       setUploadPct(92);
       const pubRes = await fetch(`/api/videos/${encodeURIComponent(targetVideo.id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ isPublic: true }),
+        body: JSON.stringify({
+          isPublic: isPublicLink,
+          visibility,
+          requireAccessCode: codeGated,
+        }),
       });
       if (!pubRes.ok) {
         const j = await pubRes.json().catch(() => ({}));
-        throw new Error(j.error || "Could not publish video link");
+        throw new Error(j.error || "Could not update video visibility");
+      }
+
+      // 2b. If code-gated private link, mint the first one-time access code immediately
+      let initialCodes = [];
+      if (codeGated) {
+        setBusyStage("Generating one-time access code…");
+        const codeRes = await fetch(
+          `/api/videos/${encodeURIComponent(targetVideo.id)}/access-codes`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ count: 1, label: "First private invite" }),
+          },
+        );
+        const codeJson = await codeRes.json().catch(() => ({}));
+        if (codeRes.ok && Array.isArray(codeJson.codes)) {
+          initialCodes = codeJson.codes;
+        }
       }
 
       // 3. Create review request
@@ -599,17 +627,34 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
       const videoShareUrl = videoThreadTarget(targetVideo.id).id;
       const reviewShareUrl = reviewRequestThreadTarget(requestId).id;
       setPublished({
-        video: { ...targetVideo, is_public: true, isPublic: true },
+        video: {
+          ...targetVideo,
+          is_public: isPublicLink,
+          isPublic: isPublicLink,
+          visibility,
+          require_access_code: codeGated,
+          requireAccessCode: codeGated,
+        },
         requestId,
         videoShareUrl,
         reviewShareUrl,
+        visibility,
+        requireAccessCode: codeGated,
+        accessCodes: initialCodes,
         grossCents,
         railLabel: selectedRail.label,
         ruleLabel: `${selectedRule.label} · ${selectedSplit.label}`,
       });
       setBountyRefreshKey((k) => k + 1);
       setStep(3);
-      flash("ok", "Your video link is live and ready to share!");
+      flash(
+        "ok",
+        isPublicLink
+          ? "Your public video link is live on the site and ready to share!"
+          : codeGated
+            ? "Your private video link & one-time access code are ready to share!"
+            : "Your private direct link is ready to share!",
+      );
       void Promise.all([refreshMyVideos(), refreshDiscover()]);
     } catch (err) {
       flash("error", err?.message || "Publishing failed.");
@@ -640,6 +685,35 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
     setView("watch");
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
+
+  async function mintAdditionalCode() {
+    if (!published?.video?.id) return;
+    setGeneratingCode(true);
+    try {
+      const res = await fetch(
+        `/api/videos/${encodeURIComponent(published.video.id)}/access-codes`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ count: 1, label: "Direct invite" }),
+        },
+      );
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(j.codes) && j.codes.length > 0) {
+        setPublished((prev) =>
+          prev ? { ...prev, accessCodes: [...j.codes, ...(prev.accessCodes || [])] } : prev,
+        );
+        flash("ok", `Generated new one-time code ${j.codes[0].code}`);
+      } else {
+        flash("error", j.error || "Could not generate access code.");
+      }
+    } catch (err) {
+      flash("error", err?.message || "Could not generate access code.");
+    } finally {
+      setGeneratingCode(false);
     }
   }
 
@@ -691,9 +765,17 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
           </Link>
           {sessionUser ? (
             <>
-              <span className={styles.authPill} title={accountLabel}>
+              <Link href="/profile" className={`${styles.btnSecondary} ${styles.btnSm}`}>
+                Profile &amp; DMs
+              </Link>
+              <Link
+                href="/profile"
+                className={styles.authPill}
+                title={`Open profile (${accountLabel})`}
+                style={{ textDecoration: "none" }}
+              >
                 {accountLabel}
-              </span>
+              </Link>
               <button type="button" className={`${styles.btnSecondary} ${styles.btnSm}`} onClick={handleSignOut}>
                 Sign out
               </button>
@@ -1037,6 +1119,52 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
               <form onSubmit={handlePublish}>
                 <div className={styles.fieldGrid} style={{ marginTop: 0 }}>
                   <div>
+                    <span className={styles.fieldLabel}>Who can find &amp; open this video?</span>
+                    <div className={styles.pillRow}>
+                      <button
+                        type="button"
+                        className={`${styles.pill} ${visibility === "public" ? styles.pillSelected : ""}`}
+                        onClick={() => setVisibility("public")}
+                      >
+                        🌐 Public on website
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.pill} ${visibility === "private" ? styles.pillSelected : ""}`}
+                        onClick={() => setVisibility("private")}
+                      >
+                        🔒 Private direct link
+                      </button>
+                    </div>
+                    <p style={{ margin: "0.4rem 0 0", fontSize: "0.8rem", color: "#4f6d81" }}>
+                      {visibility === "public"
+                        ? "Displayed on Watch & Rate and Discover so anyone on the site can comment."
+                        : "Hidden from the website—only people you share the link with directly can open it."}
+                    </p>
+                    {visibility === "private" ? (
+                      <label
+                        style={{
+                          marginTop: "0.55rem",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.45rem",
+                          fontSize: "0.84rem",
+                          fontWeight: 700,
+                          color: "#123e5c",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={requireAccessCode}
+                          onChange={(e) => setRequireAccessCode(e.target.checked)}
+                        />
+                        🔑 Gate with one-time only access codes (each code works once)
+                      </label>
+                    ) : null}
+                  </div>
+
+                  <div>
                     <span className={styles.fieldLabel}>Commenter reward pool (USDC)</span>
                     <div className={styles.pillRow}>
                       {AMOUNT_PRESETS.map((preset) => {
@@ -1208,12 +1336,20 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
             {step === 3 && published ? (
               <div>
                 <div className={styles.shareHero}>
-                  <span className={styles.shareBadge}>✓ Live &amp; ready to share</span>
+                  <span className={styles.shareBadge}>
+                    {published.visibility === "private"
+                      ? published.requireAccessCode
+                        ? "🔑 Private link · One-time code gated"
+                        : "🔒 Private direct link ready"
+                      : "✓ Live on website & ready to share"}
+                  </span>
                   <h2 className={styles.shareTitle}>{published.video.title}</h2>
                   <p style={{ margin: 0, fontSize: "0.88rem", color: "#4c6a7d" }}>
                     {published.grossCents >= 100
                       ? `$${(published.grossCents / 100).toFixed(2)} ${published.railLabel} · ${published.ruleLabel}`
-                      : "Open for feedback with embedded Comment Protocol comments"}
+                      : published.visibility === "private"
+                        ? "Hidden from the site — share directly with your private audience"
+                        : "Open for feedback with embedded Comment Protocol comments"}
                   </p>
                 </div>
 
@@ -1227,6 +1363,87 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                     {copiedKey === "pub-link" ? "Copied ✓" : "Copy link"}
                   </button>
                 </div>
+
+                {published.visibility === "private" && published.requireAccessCode ? (
+                  <div className={styles.fundBox} style={{ marginBottom: "1rem" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "0.5rem",
+                        flexWrap: "wrap",
+                        marginBottom: "0.55rem",
+                      }}
+                    >
+                      <strong style={{ fontSize: "0.86rem", color: "#123b54" }}>
+                        🔑 One-time access codes (single-use)
+                      </strong>
+                      <div className={styles.pillRow}>
+                        <button
+                          type="button"
+                          className={`${styles.btnSecondary} ${styles.btnSm}`}
+                          disabled={generatingCode}
+                          onClick={mintAdditionalCode}
+                        >
+                          {generatingCode ? "Generating…" : "+ Another code"}
+                        </button>
+                        <Link
+                          href={`/profile?video=${encodeURIComponent(published.video.id)}`}
+                          className={`${styles.btnPrimary} ${styles.btnSm}`}
+                        >
+                          ✉ Invite via DM
+                        </Link>
+                      </div>
+                    </div>
+                    {(published.accessCodes || []).map((c) => {
+                      const directUnlock = `${published.videoShareUrl}?code=${encodeURIComponent(c.code)}`;
+                      return (
+                        <div
+                          key={c.id}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "0.5rem",
+                            flexWrap: "wrap",
+                            padding: "0.45rem 0.65rem",
+                            borderRadius: "0.65rem",
+                            background: "rgba(255,255,255,0.88)",
+                            marginBottom: "0.4rem",
+                          }}
+                        >
+                          <code style={{ fontWeight: 800, color: "#0b5b91", fontSize: "0.9rem" }}>{c.code}</code>
+                          <div className={styles.pillRow}>
+                            <button
+                              type="button"
+                              className={`${styles.btnSecondary} ${styles.btnSm}`}
+                              onClick={() => copyText(`pub-code-${c.id}`, c.code, "Access code")}
+                            >
+                              {copiedKey === `pub-code-${c.id}` ? "Copied ✓" : "Copy code"}
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.btnPrimary} ${styles.btnSm}`}
+                              onClick={() => copyText(`pub-unlock-${c.id}`, directUnlock, "Private invite link")}
+                            >
+                              {copiedKey === `pub-unlock-${c.id}` ? "Copied ✓" : "Copy unlock link"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : published.visibility === "private" ? (
+                  <div className={styles.pillRow} style={{ justifyContent: "center", marginBottom: "0.85rem" }}>
+                    <Link
+                      href={`/profile?video=${encodeURIComponent(published.video.id)}`}
+                      className={`${styles.btnPrimary} ${styles.btnSm}`}
+                    >
+                      ✉ Invite reviewers via Direct Message
+                    </Link>
+                  </div>
+                ) : null}
 
                 <div className={styles.pillRow} style={{ justifyContent: "center", marginBottom: "1rem" }}>
                   <Link
@@ -1545,7 +1762,9 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
               </div>
             ) : (
               myVideos.map((v) => {
-                const isPublic = Boolean(v.is_public || v.isPublic);
+                const isPublic =
+                  Boolean(v.is_public || v.isPublic) && (v.visibility || "public") === "public";
+                const isCodeGated = !isPublic && Boolean(v.require_access_code || v.requireAccessCode);
                 const shareUrl = videoThreadTarget(v.id).id;
                 return (
                   <div key={v.id} className={styles.linkRow}>
@@ -1555,7 +1774,11 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                         <span
                           className={`${styles.statusPill} ${isPublic ? styles.statusPublic : styles.statusDraft}`}
                         >
-                          {isPublic ? "Live" : "Draft"}
+                          {isPublic
+                            ? "🌐 Public"
+                            : isCodeGated
+                              ? "🔑 Private · One-time code"
+                              : "🔒 Private link"}
                         </span>
                       </div>
                       {v.description ? (
@@ -1563,34 +1786,25 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                       ) : null}
                     </div>
                     <div className={styles.pillRow}>
-                      {isPublic ? (
-                        <>
-                          <button
-                            type="button"
-                            className={`${styles.btnPrimary} ${styles.btnSm}`}
-                            onClick={() => copyText(`mine-${v.id}`, shareUrl, "Share link")}
-                          >
-                            {copiedKey === `mine-${v.id}` ? "Copied ✓" : "Copy link"}
-                          </button>
-                          <Link
-                            href={`/videos/${encodeURIComponent(v.id)}`}
-                            className={`${styles.btnSecondary} ${styles.btnSm}`}
-                          >
-                            Open ↗
-                          </Link>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className={`${styles.btnPrimary} ${styles.btnSm}`}
-                          onClick={() => {
-                            pickExistingVideo(v);
-                            setView("post");
-                          }}
-                        >
-                          Publish link →
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className={`${styles.btnPrimary} ${styles.btnSm}`}
+                        onClick={() => copyText(`mine-${v.id}`, shareUrl, "Share link")}
+                      >
+                        {copiedKey === `mine-${v.id}` ? "Copied ✓" : "Copy link"}
+                      </button>
+                      <Link
+                        href={`/videos/${encodeURIComponent(v.id)}`}
+                        className={`${styles.btnSecondary} ${styles.btnSm}`}
+                      >
+                        {isPublic ? "Open ↗" : "Manage access ↗"}
+                      </Link>
+                      <Link
+                        href={`/profile?video=${encodeURIComponent(v.id)}`}
+                        className={`${styles.btnSecondary} ${styles.btnSm}`}
+                      >
+                        ✉ Invite via DM
+                      </Link>
                     </div>
                   </div>
                 );
@@ -1605,6 +1819,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
         <span>ratemyvideo.xyz · Drop a video. Pay for instant feedback.</span>
         <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
           <Link href="/about">About</Link>
+          <Link href="/profile">Profile &amp; DMs</Link>
           <Link href="/dashboard">Advanced Studio</Link>
           <Link href="/discover">Discover</Link>
           <Link href="/privacy">Privacy</Link>

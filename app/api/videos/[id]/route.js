@@ -8,6 +8,8 @@ import { updateVideoMeta } from "@/lib/db/platformRepositories";
 
 const patchSchema = z.object({
   isPublic: z.boolean().optional(),
+  visibility: z.enum(["public", "private"]).optional(),
+  requireAccessCode: z.boolean().optional(),
   parentVideoId: z.string().max(64).optional(),
 });
 
@@ -28,6 +30,8 @@ export async function PATCH(req, context) {
     userId: session.userId,
     videoId: id,
     isPublic: body.isPublic,
+    visibility: body.visibility,
+    requireAccessCode: body.requireAccessCode,
     parentVideoId: body.parentVideoId,
   });
   if (!result.ok) {

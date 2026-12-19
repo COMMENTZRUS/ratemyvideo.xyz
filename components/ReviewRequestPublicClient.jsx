@@ -37,7 +37,11 @@ export function ReviewRequestPublicClient({ requestId }) {
         const j = await res.json().catch(() => ({}));
         if (signal?.aborted) return;
         if (!res.ok) {
-          setError(j.error || "Review request not found.");
+          setError(
+            j.requiresAccessCode && j.videoId
+              ? `LOCKED:${j.videoId}:${j.error || "This private campaign requires a one-time access code."}`
+              : j.error || "Review request not found.",
+          );
           return;
         }
         setData(j);
@@ -150,19 +154,28 @@ export function ReviewRequestPublicClient({ requestId }) {
   }
 
   if (error || !data) {
+    const lockedMatch = String(error || "").match(/^LOCKED:([^:]+):(.*)$/);
     return (
       <div className="site">
         <SiteHeader />
         <section className="panel">
-          <h1>Unavailable</h1>
+          <h1>{lockedMatch ? "Private Video — Access Code Required" : "Unavailable"}</h1>
           <p className="msg error" role="alert">
-            {error || "Review request not found."}
+            {lockedMatch ? lockedMatch[2] : error || "Review request not found."}
           </p>
-          <p style={{ marginTop: "0.75rem" }}>
+          <div className="cta-row" style={{ marginTop: "0.75rem" }}>
+            {lockedMatch ? (
+              <Link
+                href={`/videos/${encodeURIComponent(lockedMatch[1])}`}
+                className="btn btn-primary"
+              >
+                Enter One-Time Access Code →
+              </Link>
+            ) : null}
             <Link href="/discover" className="btn btn-secondary">
               Browse Discover
             </Link>
-          </p>
+          </div>
         </section>
       </div>
     );
@@ -347,6 +360,17 @@ export function ReviewRequestPublicClient({ requestId }) {
                           ▼
                         </button>
                       </>
+                    ) : null}
+                    {data.isOwner && r.reviewerUserId ? (
+                      <Link
+                        href={`/profile?dm=${encodeURIComponent(r.reviewerUserId)}${
+                          req.videoId ? `&video=${encodeURIComponent(req.videoId)}` : ""
+                        }`}
+                        className="btn btn-sm btn-secondary"
+                        title="Send a direct message or private video invite"
+                      >
+                        ✉ Message
+                      </Link>
                     ) : null}
                     <span className="badge badge--muted">
                       {r.commitmentStatus ? `on-chain: ${r.commitmentStatus}` : "off-chain proof"}
