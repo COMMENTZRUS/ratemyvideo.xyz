@@ -190,8 +190,8 @@ export default function AboutPage() {
         <div className={styles.twoCol}>
           <div className={styles.mathCard}>
             <div className={styles.mathHead}>
-              <span className={styles.mathTitle}>Popular Pool · Top 3 Winners</span>
-              <span className={styles.mathTotal}>$25.00</span>
+              <span className={styles.mathTitle}>Popular Pool · Top 10 Winners</span>
+              <span className={styles.mathTotal}>$200.00</span>
             </div>
             <div className={styles.barStack} aria-hidden="true">
               <div className={styles.barNet} />
@@ -199,29 +199,29 @@ export default function AboutPage() {
             </div>
             <div className={styles.mathLine}>
               <span>Creator locks in vault</span>
-              <strong>$25.00 USDC</strong>
+              <strong>$200.00 USDC</strong>
             </div>
             <div className={styles.mathLine}>
               <span>Platform fee (3.5%)</span>
-              <strong>$0.88 USDC</strong>
+              <strong>$7.00 USDC</strong>
             </div>
             <div className={styles.mathLine}>
               <span>Net commenter pool (96.5%)</span>
-              <strong>$24.12 USDC</strong>
+              <strong>$193.00 USDC</strong>
             </div>
             <div className={styles.mathHighlight}>
-              <span>Each of Top 3 reviewers gets</span>
-              <span>$8.04 USDC</span>
+              <span>Each of Top 10 reviewers gets</span>
+              <span>$19.30 USDC</span>
             </div>
             <div className={styles.mathCheck}>
-              Check: $8.04 + $8.04 + $8.04 + $0.88 = <strong>$25.00 exact</strong>
+              Check: $19.30 × 10 + $7.00 = <strong>$200.00 exact</strong>
             </div>
           </div>
 
           <div className={styles.mathCard}>
             <div className={styles.mathHead}>
-              <span className={styles.mathTitle}>Pro Launch Pool · Top 5 Winners</span>
-              <span className={styles.mathTotal}>$100.00</span>
+              <span className={styles.mathTitle}>Pro Launch Pool · Top 20 Winners</span>
+              <span className={styles.mathTotal}>$500.00</span>
             </div>
             <div className={styles.barStack} aria-hidden="true">
               <div className={styles.barNet} />
@@ -229,22 +229,22 @@ export default function AboutPage() {
             </div>
             <div className={styles.mathLine}>
               <span>Creator locks in vault</span>
-              <strong>$100.00 USDC</strong>
+              <strong>$500.00 USDC</strong>
             </div>
             <div className={styles.mathLine}>
               <span>Platform fee (3.5%)</span>
-              <strong>$3.50 USDC</strong>
+              <strong>$17.50 USDC</strong>
             </div>
             <div className={styles.mathLine}>
               <span>Net commenter pool (96.5%)</span>
-              <strong>$96.50 USDC</strong>
+              <strong>$482.50 USDC</strong>
             </div>
             <div className={styles.mathHighlight}>
-              <span>Each of Top 5 reviewers gets</span>
-              <span>$19.30 USDC</span>
+              <span>Each of Top 20 reviewers gets</span>
+              <span>$24.12–$24.13 USDC</span>
             </div>
             <div className={styles.mathCheck}>
-              Check: $19.30 × 5 + $3.50 = <strong>$100.00 exact</strong>
+              Check: ($24.13 × 10) + ($24.12 × 10) + $17.50 = <strong>$500.00 exact</strong>
             </div>
           </div>
         </div>
