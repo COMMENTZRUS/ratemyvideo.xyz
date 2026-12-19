@@ -1283,7 +1283,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                     {busyStage
                       ? busyStage
                       : !sessionUser
-                        ? "Creator Sign In & Publish →"
+                        ? "Creator Login & Publish →"
                         : "Publish & Get Share Link →"}
                   </button>
                 </div>

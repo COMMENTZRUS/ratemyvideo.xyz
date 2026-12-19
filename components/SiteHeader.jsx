@@ -5,6 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import styles from "./SiteHeader.module.css";
 
+const COMMENTER_LOGIN_URL = `${(
+  process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_SITE_URL || "https://www.commentprotocol.com"
+).replace(/\/$/, "")}/thread/ratemyvideo.xyz`;
+
 /**
  * Unified top navigation bar shared across every page on ratemyvideo.xyz
  * (/, /how-it-works, /profile, /dashboard, /discover, /videos/[id], /review-requests/[id], /privacy, /terms).
@@ -168,19 +172,37 @@ export function SiteHeader({
           </>
         ) : rightSlot ? (
           rightSlot
-        ) : onSignIn ? (
-          <button
-            type="button"
-            className={styles.btnPrimary}
-            onClick={onSignIn}
-            disabled={syncingAuth}
-          >
-            {syncingAuth ? "Connecting…" : "Creator Sign In"}
-          </button>
         ) : (
-          <Link href="/?signin=1" className={styles.btnPrimary}>
-            Creator Sign In
-          </Link>
+          <>
+            <a
+              href={COMMENTER_LOGIN_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.btnSecondary}
+              title="Sign in with Comment Protocol to comment, upvote, and earn USDC tips"
+            >
+              Commenter Login
+            </a>
+            {onSignIn ? (
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                onClick={onSignIn}
+                disabled={syncingAuth}
+                title="Sign in with RateMyVideo to post videos, fund USDC bounties, and message reviewers"
+              >
+                {syncingAuth ? "Connecting…" : "Creator Login"}
+              </button>
+            ) : (
+              <Link
+                href="/?signin=1"
+                className={styles.btnPrimary}
+                title="Sign in with RateMyVideo to post videos, fund USDC bounties, and message reviewers"
+              >
+                Creator Login
+              </Link>
+            )}
+          </>
         )}
       </div>
     </header>

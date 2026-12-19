@@ -182,6 +182,7 @@
   .authArea {
     order: 2;
     justify-self: end;
+    justify-content: flex-end;
     gap: 0.35rem;
   }
 
@@ -202,7 +203,7 @@
 
   .btnPrimary,
   .btnSecondary {
-    padding: 0.38rem 0.68rem;
-    font-size: 0.78rem;
+    padding: 0.36rem 0.62rem;
+    font-size: 0.75rem;
   }
 }
