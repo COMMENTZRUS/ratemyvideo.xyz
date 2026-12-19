@@ -1695,8 +1695,18 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
             </div>
             <div className={styles.pillRow}>
               <Link href="/dashboard" className={`${styles.btnSecondary} ${styles.btnSm}`}>
-                Advanced Studio →
+                Dashboard
               </Link>
+              <Link href="/profile" className={`${styles.btnSecondary} ${styles.btnSm}`}>
+                Profile &amp; DMs
+              </Link>
+              <button
+                type="button"
+                className={`${styles.btnSecondary} ${styles.btnSm}`}
+                onClick={handleSignOut}
+              >
+                Sign out
+              </button>
               <button
                 type="button"
                 className={`${styles.btnPrimary} ${styles.btnSm}`}

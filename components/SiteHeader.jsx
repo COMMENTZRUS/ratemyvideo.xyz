@@ -10,23 +10,20 @@ const COMMENTER_LOGIN_URL = `${(
 ).replace(/\/$/, "")}/thread/ratemyvideo.xyz`;
 
 /**
- * Unified top navigation bar shared across every page on ratemyvideo.xyz
- * (/, /how-it-works, /profile, /dashboard, /discover, /videos/[id], /review-requests/[id], /privacy, /terms).
+ * Unified top navigation bar shared across every page on ratemyvideo.xyz.
+ * Account actions (My Links, Profile & DMs, Sign out) live inside the user Dashboard (/dashboard).
  */
 export function SiteHeader({
   activeView = "",
   onSelectView = null,
   discoverCount = 0,
-  myCount = 0,
   sessionUser: externalSessionUser = undefined,
   onSignIn = null,
-  onSignOut = null,
   syncingAuth = false,
   rightSlot = null,
 }) {
   const pathname = usePathname();
   const [fetchedUser, setFetchedUser] = useState(null);
-  const [signingOut, setSigningOut] = useState(false);
 
   const managesOwnSession = externalSessionUser === undefined;
 
@@ -50,30 +47,17 @@ export function SiteHeader({
 
   const user = managesOwnSession ? fetchedUser : externalSessionUser;
 
-  async function handleDefaultSignOut() {
-    if (onSignOut) {
-      await onSignOut();
-      return;
-    }
-    setSigningOut(true);
-    try {
-      await fetch("/api/auth/session", { method: "DELETE", credentials: "include" });
-      setFetchedUser(null);
-      if (typeof window !== "undefined") {
-        window.location.href = "/";
-      }
-    } finally {
-      setSigningOut(false);
-    }
-  }
-
   const isHome = pathname === "/";
   const isPostActive = isHome && (activeView === "post" || !activeView);
   const isWatchActive =
     (isHome && activeView === "watch") || pathname === "/discover" || pathname?.startsWith("/discover/");
-  const isMineActive = isHome && activeView === "mine";
   const isHowActive = pathname === "/how-it-works" || pathname === "/about";
-  const isProfileActive = pathname === "/profile" || pathname?.startsWith("/profile/");
+  const isDashboardActive =
+    pathname === "/dashboard" ||
+    pathname?.startsWith("/dashboard/") ||
+    pathname === "/profile" ||
+    pathname?.startsWith("/profile/") ||
+    (isHome && activeView === "mine");
 
   return (
     <header className={styles.topbar}>
@@ -121,26 +105,6 @@ export function SiteHeader({
             Watch &amp; Comment
           </Link>
         )}
-
-        {user ? (
-          onSelectView ? (
-            <button
-              type="button"
-              className={`${styles.segBtn} ${isMineActive ? styles.segBtnActive : ""}`}
-              onClick={() => onSelectView("mine")}
-            >
-              My Links
-              {myCount > 0 ? <span className={styles.segCount}>{myCount}</span> : null}
-            </button>
-          ) : (
-            <Link
-              href="/?view=mine"
-              className={`${styles.segBtn} ${isMineActive ? styles.segBtnActive : ""}`}
-            >
-              My Links
-            </Link>
-          )
-        ) : null}
       </nav>
 
       <div className={styles.authArea}>
@@ -154,21 +118,16 @@ export function SiteHeader({
         {user ? (
           <>
             <Link
-              href="/profile"
-              className={`${styles.btnSecondary} ${isProfileActive ? styles.btnSecondaryActive : ""}`}
+              href="/dashboard"
+              className={
+                isDashboardActive
+                  ? `${styles.btnSecondary} ${styles.btnSecondaryActive}`
+                  : styles.btnPrimary
+              }
             >
-              Profile &amp; DMs
+              Dashboard
             </Link>
-            {rightSlot || (
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={handleDefaultSignOut}
-                disabled={signingOut}
-              >
-                {signingOut ? "Signing out…" : "Sign out"}
-              </button>
-            )}
+            {rightSlot}
           </>
         ) : rightSlot ? (
           rightSlot
