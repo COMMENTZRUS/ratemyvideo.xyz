@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSolanaWallets } from "@privy-io/react-auth/solana";
 import { SplitterClaimPanel } from "@/components/SplitterClaimPanel";
+import { DirectMessagesPanel } from "@/components/DirectMessagesPanel";
 
 function isSafeHttp(url) {
   return typeof url === "string" && /^https?:\/\//i.test(url.trim());
@@ -177,6 +178,8 @@ export function PlatformPanel({ reviewerProfile, onRefresh, flash }) {
           </button>
         </form>
       </section>
+
+      <DirectMessagesPanel flash={flash} />
 
       <section className="panel" style={{ marginBottom: 0 }}>
         <div className="item-card__head">

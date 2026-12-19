@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { getSession } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
@@ -8,12 +9,17 @@ import {
   getVideoById,
 } from "@/lib/db/repositories";
 import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
+import { hasUserVideoAccessGrant } from "@/lib/db/privateAccessRepositories";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target.js";
 import {
   PLATFORM_FEE_BPS,
   computeBountyFeeSplit,
   rankReviewsForBounty,
 } from "@/lib/rmv/bountyScoring.js";
+import {
+  privateUnlockCookieName,
+  verifyPrivateVideoUnlockToken,
+} from "@/lib/rmv/accessCodes.js";
 
 export async function GET(req, context) {
   if (!checkRateLimit(rateLimitKey(req, "rmv_req_public"), 120, 60_000)) {
@@ -30,10 +36,35 @@ export async function GET(req, context) {
     session?.userId && (request.user_id || request.userId) === session.userId,
   );
   const isPublicVideo = Boolean(video?.is_public || video?.isPublic);
+  const visibility = video?.visibility || (isPublicVideo ? "public" : "private");
+  const requireAccessCode =
+    visibility === "private" && Boolean(video?.require_access_code || video?.requireAccessCode);
   const isOpenRequest = request.status === "open";
 
+  if (!isOwner && video && requireAccessCode) {
+    let unlocked = false;
+    if (session?.userId) {
+      unlocked = await hasUserVideoAccessGrant({ videoId: video.id, userId: session.userId });
+    }
+    if (!unlocked) {
+      const jar = await cookies();
+      const unlockCookie = jar.get(privateUnlockCookieName(video.id))?.value || "";
+      unlocked = Boolean(verifyPrivateVideoUnlockToken(unlockCookie, video.id));
+    }
+    if (!unlocked) {
+      return NextResponse.json(
+        {
+          error: "This private campaign requires a one-time access code.",
+          requiresAccessCode: true,
+          videoId: video.id,
+        },
+        { status: 403 },
+      );
+    }
+  }
+
   // Private videos on closed/non-public requests are visible only to their owner
-  if (!isOwner && !isPublicVideo && !isOpenRequest) {
+  if (!isOwner && !isPublicVideo && visibility !== "private" && !isOpenRequest) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
@@ -84,6 +115,7 @@ export async function GET(req, context) {
     },
     reviews: rankedReviews.map((r) => ({
       id: r.id,
+      reviewerUserId: r.reviewer_user_id || r.reviewerUserId || "",
       reviewerHandle: r.reviewer_handle || "reviewer",
       body: r.body,
       scores: r.scores,

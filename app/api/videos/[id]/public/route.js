@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { getSession } from "@/lib/auth/session";
 import { isRmvAdmin } from "@/lib/auth/rmvAdmin";
 import { checkRateLimit } from "@/lib/security/rateLimit";
@@ -7,9 +8,14 @@ import { hasDatabase, sql } from "@/lib/db/client";
 import { getStore } from "@/lib/db/memoryStore";
 import { getVideoById } from "@/lib/db/repositories";
 import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
+import { hasUserVideoAccessGrant } from "@/lib/db/privateAccessRepositories";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildProtocolEmbedSrc } from "@/lib/commentProtocol/embed";
 import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
+import {
+  privateUnlockCookieName,
+  verifyPrivateVideoUnlockToken,
+} from "@/lib/rmv/accessCodes.js";
 
 async function listRequestsForVideo(videoId) {
   if (hasDatabase()) {
@@ -62,15 +68,47 @@ export async function GET(req, context) {
   const isOwner = Boolean(session?.userId && ownerId === session.userId);
   const isAdmin = isRmvAdmin(session?.privyUserId);
   const isPublicVideo = Boolean(video.is_public || video.isPublic);
+  const visibility = video.visibility || (isPublicVideo ? "public" : "private");
+  const requireAccessCode =
+    visibility === "private" && Boolean(video.require_access_code || video.requireAccessCode);
 
   const allRequests = await listRequestsForVideo(video.id);
   const openRequests = allRequests.filter((r) => r.status === "open");
 
-  if (!isOwner && !isAdmin && !isPublicVideo && openRequests.length === 0) {
+  const threadTarget = videoThreadTarget(video.id);
+
+  // Code-gated private links: verify grant (DB user grant or signed HttpOnly unlock cookie)
+  if (!isOwner && !isAdmin && requireAccessCode) {
+    let unlocked = false;
+    if (session?.userId) {
+      unlocked = await hasUserVideoAccessGrant({ videoId: video.id, userId: session.userId });
+    }
+    if (!unlocked) {
+      const jar = await cookies();
+      const unlockCookie = jar.get(privateUnlockCookieName(video.id))?.value || "";
+      unlocked = Boolean(verifyPrivateVideoUnlockToken(unlockCookie, video.id));
+    }
+    if (!unlocked) {
+      return NextResponse.json({
+        locked: true,
+        requiresAccessCode: true,
+        isOwner: false,
+        video: {
+          id: video.id,
+          title: video.title || "Private video",
+          isPublic: false,
+          visibility: "private",
+          requireAccessCode: true,
+          creatorHandle: publicReviewerHandle(ownerId),
+          createdAt: video.created_at || video.createdAt,
+        },
+        shareUrl: threadTarget.id,
+      });
+    }
+  } else if (!isOwner && !isAdmin && !isPublicVideo && visibility !== "private" && openRequests.length === 0) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
   }
 
-  const threadTarget = videoThreadTarget(video.id);
   const visibleRequests = isOwner || isAdmin ? allRequests : openRequests;
 
   let activeBounty = null;
@@ -102,6 +140,8 @@ export async function GET(req, context) {
   }
 
   return NextResponse.json({
+    locked: false,
+    requiresAccessCode: requireAccessCode,
     video: {
       id: video.id,
       title: video.title || "Video",
@@ -109,6 +149,9 @@ export async function GET(req, context) {
       blobUrl: video.blob_url || video.blobUrl || "",
       panoramaVideoId: video.panorama_video_id || video.panoramaVideoId || "",
       isPublic: isPublicVideo,
+      visibility,
+      requireAccessCode,
+      creatorUserId: ownerId,
       creatorHandle: publicReviewerHandle(ownerId),
       createdAt: video.created_at || video.createdAt,
     },

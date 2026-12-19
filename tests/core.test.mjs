@@ -47,6 +47,28 @@ import {
   youtubeEmbedUrl,
   youtubeThumbnailUrl,
 } from "../lib/videoSource.js";
+import {
+  formatCodePrefix,
+  generateOneTimeAccessCode,
+  hashAccessCode,
+  normalizeAccessCode,
+  privateUnlockCookieName,
+  signPrivateVideoUnlockToken,
+  verifyPrivateVideoUnlockToken,
+} from "../lib/rmv/accessCodes.js";
+import { getStore } from "../lib/db/memoryStore.js";
+import { listPublicVideos, updateVideoMeta } from "../lib/db/platformRepositories.js";
+import {
+  createVideoAccessCodes,
+  hasUserVideoAccessGrant,
+  redeemVideoAccessCode,
+} from "../lib/db/privateAccessRepositories.js";
+import {
+  getOrCreateDmThread,
+  listDmMessages,
+  listUserDmThreads,
+  sendDmMessage,
+} from "../lib/db/dmRepositories.js";
 import { centsToLamports, getPublicSolanaRpcUrl } from "../lib/solana/config.js";
 import {
   EVM_CHAIN_CONFIG,
@@ -674,5 +696,135 @@ describe("AI pre-ranking with creator final-say re-ranking", () => {
       finishRanked.map((r) => r.id),
       ["rev_deep", "rev_mid", "rev_spam"],
     );
+  });
+});
+
+describe("Public/private video links, one-time access codes, and direct messages", () => {
+  it("generates, normalizes, hashes one-time codes and verifies video-scoped unlock tokens", () => {
+    const code = generateOneTimeAccessCode();
+    assert.match(code, /^RMV-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+    const norm = normalizeAccessCode(` ${code.toLowerCase()} `);
+    assert.equal(norm.length, 8);
+    assert.equal(hashAccessCode(code), hashAccessCode(norm));
+    assert.equal(formatCodePrefix(code), `RMV-${norm.slice(0, 4)}-••••`);
+
+    const cookieName = privateUnlockCookieName("vid_secret123");
+    assert.equal(cookieName, "rmv_unlock_vid_secret123");
+
+    const tok = signPrivateVideoUnlockToken("vid_secret123", "vac_1");
+    assert.equal(verifyPrivateVideoUnlockToken(tok, "vid_secret123")?.codeId, "vac_1");
+    assert.equal(verifyPrivateVideoUnlockToken(tok, "vid_other"), null);
+  });
+
+  it("hides private videos from Discover, enforces single-use code redemption, and delivers DM private invites", async () => {
+    const db = getStore();
+    const creatorId = "usr_creator_dm_test";
+    const reviewerId = "usr_reviewer_dm_test";
+    const intruderId = "usr_intruder_dm_test";
+    db.users.push(
+      { id: creatorId, privyUserId: "privy_c", email: "", wallet: "" },
+      { id: reviewerId, privyUserId: "privy_r", email: "", wallet: "" },
+      { id: intruderId, privyUserId: "privy_i", email: "", wallet: "" },
+    );
+
+    const pubVid = {
+      id: "vid_pub_vis_test",
+      userId: creatorId,
+      user_id: creatorId,
+      title: "Public Launch Cut",
+      description: "",
+      blob_url: "https://youtu.be/dQw4w9WgXcQ",
+      is_public: true,
+      isPublic: true,
+      visibility: "public",
+      require_access_code: false,
+      createdAt: new Date().toISOString(),
+    };
+    const privVid = {
+      id: "vid_priv_vis_test",
+      userId: creatorId,
+      user_id: creatorId,
+      title: "Secret Director Cut",
+      description: "",
+      blob_url: "https://youtu.be/dQw4w9WgXcQ",
+      is_public: false,
+      isPublic: false,
+      visibility: "private",
+      require_access_code: true,
+      createdAt: new Date().toISOString(),
+    };
+    db.videos.push(pubVid, privVid);
+
+    // Discover must list ONLY public videos, never private videos
+    const publicList = await listPublicVideos(50);
+    assert.ok(publicList.some((v) => v.id === pubVid.id));
+    assert.ok(!publicList.some((v) => v.id === privVid.id));
+
+    // Toggling visibility updates both is_public and require_access_code cleanly
+    const toggled = await updateVideoMeta({
+      userId: creatorId,
+      videoId: privVid.id,
+      visibility: "private",
+      requireAccessCode: true,
+    });
+    assert.equal(toggled.ok, true);
+    assert.equal(toggled.video.visibility, "private");
+    assert.equal(toggled.video.require_access_code, true);
+
+    // Direct Message with attached private video invite auto-mints a recipient-locked one-time code
+    const threadRes = await getOrCreateDmThread({ userId: creatorId, peerUserId: reviewerId });
+    assert.equal(threadRes.ok, true);
+
+    const dmRes = await sendDmMessage({
+      threadId: threadRes.thread.id,
+      fromUserId: creatorId,
+      body: "Loved your last review — check out this private cut!",
+      inviteVideoId: privVid.id,
+      generateOneTimeCode: true,
+    });
+    assert.equal(dmRes.ok, true);
+    assert.ok(dmRes.message.invite?.accessCode?.startsWith("RMV-"));
+
+    const threadsForReviewer = await listUserDmThreads(reviewerId);
+    assert.ok(threadsForReviewer.some((t) => t.id === threadRes.thread.id));
+
+    const msgs = await listDmMessages({ threadId: threadRes.thread.id, userId: reviewerId });
+    assert.equal(msgs.messages.length, 1);
+    const inviteCode = msgs.messages[0].invite.accessCode;
+
+    // A different signed-in account cannot steal a recipient-locked DM code
+    const stolen = await redeemVideoAccessCode({
+      videoId: privVid.id,
+      code: inviteCode,
+      userId: intruderId,
+    });
+    assert.equal(stolen.ok, false);
+
+    // Intended recipient redeems once -> succeeds and receives persistent grant
+    const firstRedeem = await redeemVideoAccessCode({
+      videoId: privVid.id,
+      code: inviteCode,
+      userId: reviewerId,
+    });
+    assert.equal(firstRedeem.ok, true);
+    assert.equal(await hasUserVideoAccessGrant({ videoId: privVid.id, userId: reviewerId }), true);
+
+    // One-time code cannot be reused a second time
+    const secondRedeem = await redeemVideoAccessCode({
+      videoId: privVid.id,
+      code: inviteCode,
+      userId: reviewerId,
+    });
+    assert.equal(secondRedeem.ok, false);
+
+    // Standalone batch generation also works and burns on first use
+    const batch = await createVideoAccessCodes({
+      videoId: privVid.id,
+      creatorUserId: creatorId,
+      count: 2,
+      label: "VIP",
+    });
+    assert.equal(batch.ok, true);
+    assert.equal(batch.codes.length, 2);
   });
 });
