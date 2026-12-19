@@ -24,6 +24,7 @@ import {
 import { SolanaFundButton } from "@/components/SolanaFundButton";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import { SiteHeader } from "@/components/SiteHeader";
 import styles from "@/app/v2/v2.module.css";
 
 const AMOUNT_PRESETS = [
@@ -103,6 +104,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
   const fileInputRef = useRef(null);
   const toastTimerRef = useRef(null);
   const autoSyncRef = useRef("");
+  const signinPromptedRef = useRef(false);
 
   // Navigation & feedback
   const [view, setView] = useState("post"); // "post" | "watch" | "mine"
@@ -717,81 +719,37 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
     }
   }
 
-  const accountLabel =
-    sessionUser?.email ||
-    (sessionUser?.wallet ? `${sessionUser.wallet.slice(0, 4)}…${sessionUser.wallet.slice(-4)}` : "") ||
-    "Signed in";
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const requestedView = params.get("view");
+    if (requestedView === "watch" || requestedView === "mine" || requestedView === "post") {
+      setView(requestedView);
+    }
+    if (
+      params.get("signin") === "1" &&
+      !signinPromptedRef.current &&
+      hasPrivy &&
+      privy?.ready &&
+      !privy?.authenticated
+    ) {
+      signinPromptedRef.current = true;
+      privy.login?.();
+    }
+  }, [hasPrivy, privy]);
 
   return (
     <main className={styles.shell}>
-      {/* Floating minimal top nav */}
-      <header className={styles.topbar}>
-        <Link href="/" className={styles.brandGroup} onClick={() => setView("post")}>
-          <span className={styles.brandDot} aria-hidden="true" />
-          <span>ratemyvideo.xyz</span>
-        </Link>
-
-        <nav className={styles.segmented} aria-label="Workspace mode">
-          <button
-            type="button"
-            className={`${styles.segBtn} ${view === "post" ? styles.segBtnActive : ""}`}
-            onClick={() => setView("post")}
-          >
-            + Post Video
-          </button>
-          <button
-            type="button"
-            className={`${styles.segBtn} ${view === "watch" ? styles.segBtnActive : ""}`}
-            onClick={() => setView("watch")}
-          >
-            Watch &amp; Comment
-            {discoverVideos.length > 0 ? <span className={styles.segCount}>{discoverVideos.length}</span> : null}
-          </button>
-          {sessionUser ? (
-            <button
-              type="button"
-              className={`${styles.segBtn} ${view === "mine" ? styles.segBtnActive : ""}`}
-              onClick={() => setView("mine")}
-            >
-              My Links
-              {myVideos.length > 0 ? <span className={styles.segCount}>{myVideos.length}</span> : null}
-            </button>
-          ) : null}
-        </nav>
-
-        <div className={styles.authArea}>
-          <Link href="/how-it-works" className={`${styles.btnSecondary} ${styles.btnSm}`}>
-            How it Works
-          </Link>
-          {sessionUser ? (
-            <>
-              <Link href="/profile" className={`${styles.btnSecondary} ${styles.btnSm}`}>
-                Profile &amp; DMs
-              </Link>
-              <Link
-                href="/profile"
-                className={styles.authPill}
-                title={`Open profile (${accountLabel})`}
-                style={{ textDecoration: "none" }}
-              >
-                {accountLabel}
-              </Link>
-              <button type="button" className={`${styles.btnSecondary} ${styles.btnSm}`} onClick={handleSignOut}>
-                Sign out
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className={`${styles.btnPrimary} ${styles.btnSm}`}
-              onClick={handleSignIn}
-              disabled={syncingAuth}
-            >
-              {syncingAuth ? "Connecting…" : "Sign in"}
-            </button>
-          )}
-        </div>
-      </header>
+      <SiteHeader
+        activeView={view}
+        onSelectView={setView}
+        discoverCount={discoverVideos.length}
+        myCount={myVideos.length}
+        sessionUser={sessionUser}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+        syncingAuth={syncingAuth}
+      />
 
       {/* Toast message */}
       {toast.text ? (

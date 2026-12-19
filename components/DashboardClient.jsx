@@ -813,15 +813,7 @@ function DashboardInner() {
 
   return (
     <div className="dashboard">
-      <SiteHeader
-        rightSlot={
-          sessionUser ? (
-            <button type="button" className="btn btn-sm btn-secondary" onClick={handleLogout}>
-              Sign out
-            </button>
-          ) : null
-        }
-      />
+      <SiteHeader sessionUser={sessionUser} onSignOut={handleLogout} />
 
       <div className="callout-add-video">
         <div>

@@ -1,0 +1,208 @@
+.topbar {
+  position: sticky;
+  top: 0.75rem;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.75rem 0.55rem 1rem;
+  margin-bottom: 1.75rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 12px 32px rgba(12, 66, 118, 0.14);
+}
+
+.brandGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  text-decoration: none;
+  color: #0e2536;
+  font-weight: 800;
+  font-size: 0.96rem;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+}
+
+.brandGroup:hover {
+  text-decoration: none;
+  color: #0b6399;
+}
+
+.brandDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #0ea5e9 0%, #10b981 100%);
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.22);
+  flex-shrink: 0;
+}
+
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.22rem;
+  border-radius: 999px;
+  background: rgba(15, 45, 72, 0.06);
+}
+
+.segBtn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #365469;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 0.42rem 0.9rem;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.segBtn:hover {
+  color: #0e2536;
+  text-decoration: none;
+}
+
+.segBtnActive {
+  background: #ffffff;
+  color: #0c2436;
+  box-shadow: 0 2px 10px rgba(12, 54, 92, 0.12);
+}
+
+.segCount {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.14);
+  color: #0a5f94;
+}
+
+.authArea {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.btnPrimary {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.42rem 0.9rem;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(135deg, #0b7bc2 0%, #0d9488 100%);
+  box-shadow: 0 6px 18px rgba(11, 123, 194, 0.28);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.btnPrimary:hover {
+  transform: translateY(-1px);
+  text-decoration: none;
+  color: #ffffff;
+}
+
+.btnPrimary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.btnSecondary {
+  appearance: none;
+  border: 1px solid rgba(15, 65, 102, 0.18);
+  border-radius: 999px;
+  padding: 0.42rem 0.85rem;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #183d54;
+  background: rgba(255, 255, 255, 0.92);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btnSecondary:hover {
+  background: #ffffff;
+  border-color: rgba(14, 132, 204, 0.4);
+  text-decoration: none;
+  color: #0e2536;
+}
+
+.btnSecondaryActive {
+  background: #e9f6ff;
+  border-color: rgba(11, 123, 194, 0.45);
+  color: #0b5d96;
+}
+
+@media (max-width: 780px) {
+  .topbar {
+    position: static;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 0.6rem 0.5rem;
+    padding: 0.65rem 0.75rem;
+    margin-bottom: 1.25rem;
+    border-radius: 1.25rem;
+  }
+
+  .brandGroup {
+    order: 1;
+    font-size: 0.92rem;
+    min-width: 0;
+  }
+
+  .authArea {
+    order: 2;
+    justify-self: end;
+    gap: 0.35rem;
+  }
+
+  .segmented {
+    order: 3;
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .segBtn {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 0.48rem 0.45rem;
+    font-size: 0.8rem;
+    min-height: 40px;
+  }
+
+  .btnPrimary,
+  .btnSecondary {
+    padding: 0.38rem 0.68rem;
+    font-size: 0.78rem;
+  }
+}

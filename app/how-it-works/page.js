@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SiteHeader } from "@/components/SiteHeader";
 import styles from "./about.module.css";
 
 export const metadata = {
@@ -89,17 +90,7 @@ const GLOSSARY = [
 export default function HowItWorksPage() {
   return (
     <main className={styles.shell}>
-      <header className={styles.topbar}>
-        <Link href="/" className={styles.brand}>
-          <span className={styles.brandDot} aria-hidden="true" />
-          <span>ratemyvideo.xyz</span>
-        </Link>
-        <div className={styles.navActions}>
-          <Link href="/" className={styles.btnPrimary}>
-            + Post a Video
-          </Link>
-        </div>
-      </header>
+      <SiteHeader />
 
       {/* Hero */}
       <section className={styles.hero}>
