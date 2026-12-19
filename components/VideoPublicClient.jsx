@@ -5,6 +5,7 @@ import Link from "next/link";
 import { SiteHeader } from "@/components/SiteHeader";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
+import { UsdcTipButton } from "@/components/UsdcTipButton";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { EVM_CHAIN_CONFIG } from "@/lib/revenue/splitter";
 
@@ -349,12 +350,21 @@ export function VideoPublicClient({ videoId }) {
               {copiedKey === "share-url" ? "Share link copied ✓" : "Copy share link"}
             </button>
             {!data.isOwner && video.creatorUserId ? (
-              <Link
-                href={`/profile?dm=${encodeURIComponent(video.creatorUserId)}`}
-                className="btn btn-secondary btn-sm"
-              >
-                ✉ Message creator
-              </Link>
+              <>
+                <UsdcTipButton
+                  recipientUserId={video.creatorUserId}
+                  recipientHandle={video.creatorHandle || "creator"}
+                  videoId={video.id}
+                  isOwn={data.isOwner}
+                  buttonLabel="💰 Tip Creator"
+                />
+                <Link
+                  href={`/profile?dm=${encodeURIComponent(video.creatorUserId)}`}
+                  className="btn btn-secondary btn-sm"
+                >
+                  ✉ Message creator
+                </Link>
+              </>
             ) : null}
             {openRequests[0] ? (
               <Link

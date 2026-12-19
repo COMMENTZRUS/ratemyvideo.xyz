@@ -5,6 +5,7 @@ import Link from "next/link";
 import { SiteHeader } from "@/components/SiteHeader";
 import { ProtocolThread } from "@/components/ProtocolThread.jsx";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed.jsx";
+import { UsdcTipButton } from "@/components/UsdcTipButton.jsx";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target";
 import { distributeEscrowCents } from "@/lib/rmv/bountyScoring.js";
@@ -360,6 +361,16 @@ export function ReviewRequestPublicClient({ requestId }) {
                           ▼
                         </button>
                       </>
+                    ) : null}
+                    {r.reviewerUserId ? (
+                      <UsdcTipButton
+                        recipientUserId={r.reviewerUserId}
+                        recipientHandle={r.reviewerHandle || "reviewer"}
+                        videoId={req.videoId || ""}
+                        reviewId={r.id}
+                        buttonLabel="💰 Tip"
+                        compact
+                      />
                     ) : null}
                     {data.isOwner && r.reviewerUserId ? (
                       <Link
