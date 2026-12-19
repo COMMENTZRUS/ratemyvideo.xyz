@@ -744,7 +744,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
             className={`${styles.segBtn} ${view === "watch" ? styles.segBtnActive : ""}`}
             onClick={() => setView("watch")}
           >
-            Watch &amp; Rate
+            Watch &amp; Comment
             {discoverVideos.length > 0 ? <span className={styles.segCount}>{discoverVideos.length}</span> : null}
           </button>
           {sessionUser ? (
@@ -1138,7 +1138,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                     </div>
                     <p style={{ margin: "0.4rem 0 0", fontSize: "0.8rem", color: "#4f6d81" }}>
                       {visibility === "public"
-                        ? "Displayed on Watch & Rate and Discover so anyone on the site can comment."
+                        ? "Displayed on Watch & Comment and Discover so anyone on the site can comment."
                         : "Hidden from the website—only people you share the link with directly can open it."}
                     </p>
                     {visibility === "private" ? (
@@ -1653,7 +1653,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
           <div className={styles.sectionBar}>
             <div>
               <h1 className={styles.sectionTitle} style={{ fontSize: "1.65rem" }}>
-                Watch &amp; Rate
+                Watch &amp; Comment
               </h1>
               <p className={styles.sectionHint}>Pick any cut to watch and leave feedback right underneath.</p>
             </div>

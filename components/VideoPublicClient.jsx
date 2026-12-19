@@ -161,7 +161,7 @@ export function VideoPublicClient({ videoId }) {
         type: "ok",
         text:
           nextVisibility === "public"
-            ? "Video is now Public and visible on Watch & Rate / Discover."
+            ? "Video is now Public and visible on Watch & Comment / Discover."
             : nextRequireCode
               ? "Video is Private and gated with one-time access codes."
               : "Video is a Private direct link (hidden from the site).",
