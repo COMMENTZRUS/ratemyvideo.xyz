@@ -1607,7 +1607,6 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
           <Link href="/about">About</Link>
           <Link href="/dashboard">Advanced Studio</Link>
           <Link href="/discover">Discover</Link>
-          <Link href="/demo">Demo</Link>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
         </div>

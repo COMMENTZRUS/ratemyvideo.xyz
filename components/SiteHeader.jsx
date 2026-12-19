@@ -7,7 +7,6 @@ const NAV_LINKS = [
   { href: "/about", label: "About" },
   { href: "/dashboard", label: "Dashboard" },
   { href: "/discover", label: "Discover" },
-  { href: "/demo", label: "Demo" },
 ];
 
 export function SiteHeader({ rightSlot = null }) {

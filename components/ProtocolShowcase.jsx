@@ -31,11 +31,11 @@ export function ProtocolShowcase({ compact = false }) {
       {!compact ? (
         <p className="protocol-showcase__hint muted">
           Signed review threads and ad-backed creator playback —{" "}
-          <Link href="/demo">see the full demo walkthrough</Link>
+          <Link href="/about">see how it works</Link>
         </p>
       ) : (
-        <Link href="/demo" className="protocol-showcase__demo-link">
-          demo →
+        <Link href="/about" className="protocol-showcase__demo-link">
+          how it works →
         </Link>
       )}
     </aside>
