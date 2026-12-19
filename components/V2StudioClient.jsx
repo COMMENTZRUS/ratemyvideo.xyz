@@ -33,6 +33,7 @@ import { SolanaFundButton } from "@/components/SolanaFundButton";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import { SiteHeader } from "@/components/SiteHeader";
+import { WalletPickerModal, detectSolanaProvider } from "@/components/WalletPickerModal";
 import styles from "@/app/v2/v2.module.css";
 
 const AMOUNT_PRESETS = [
@@ -180,6 +181,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
   const [busyStage, setBusyStage] = useState("");
   const [uploadPct, setUploadPct] = useState(0);
   const [draftRequestId, setDraftRequestId] = useState("");
+  const [walletPickerOpen, setWalletPickerOpen] = useState(false);
   const [published, setPublished] = useState(null);
   const [bountyRefreshKey, setBountyRefreshKey] = useState(0);
 
@@ -487,6 +489,63 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
       return;
     }
 
+    if (grossCents >= 100) {
+      flash("", "");
+      setWalletPickerOpen(true);
+      return;
+    }
+
+    await executePublishFlow(null);
+  }
+
+  async function handleWalletChosen(walletKind) {
+    setWalletPickerOpen(false);
+    flash("", "");
+
+    // Connect external browser wallets synchronously inside the click gesture so popups are never blocked
+    let preconnectedProvider = null;
+    let preconnectedAddress = "";
+    try {
+      if (walletKind === "phantom" || walletKind === "backpack" || walletKind === "solflare") {
+        const provider = detectSolanaProvider(walletKind);
+        if (!provider?.connect) {
+          flash("error", `Could not find ${walletKind} browser extension. Make sure it is unlocked and enabled.`);
+          return;
+        }
+        setBusyStage(`Connecting ${walletKind}…`);
+        const resp = await provider.connect();
+        preconnectedAddress = resp?.publicKey?.toString?.() || provider.publicKey?.toString?.() || "";
+        if (!preconnectedAddress) {
+          flash("error", `Wallet connection was canceled in ${walletKind}.`);
+          setBusyStage("");
+          return;
+        }
+        preconnectedProvider = provider;
+      } else if (walletKind === "metamask") {
+        if (typeof window === "undefined" || !window.ethereum) {
+          flash("error", "No EVM browser wallet detected. Install MetaMask or Rabby and refresh.");
+          return;
+        }
+        setBusyStage("Connecting EVM wallet…");
+        const accts = await window.ethereum.request({ method: "eth_requestAccounts" });
+        preconnectedAddress = Array.isArray(accts) ? accts[0] || "" : "";
+        if (!preconnectedAddress) {
+          flash("error", "Wallet connection was canceled.");
+          setBusyStage("");
+          return;
+        }
+        preconnectedProvider = window.ethereum;
+      }
+    } catch (err) {
+      setBusyStage("");
+      flash("error", err?.message || "Wallet connection was canceled.");
+      return;
+    }
+
+    await executePublishFlow({ walletKind, preconnectedProvider, preconnectedAddress });
+  }
+
+  async function executePublishFlow(walletChoice) {
     setBusyStage("Preparing…");
     setUploadPct(0);
     flash("", "");
@@ -654,17 +713,21 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
             }
             const chainCfg = EVM_CHAIN_CONFIG[Number(selectedRail.evmChainId)] || EVM_CHAIN_CONFIG[8453];
             let provider = null;
-            const privyEvm = evmWallets?.[0] || null;
-            if (privyEvm) {
-              provider = await privyEvm.getEthereumProvider();
-              fromWallet = privyEvm.address;
+            if (walletChoice?.walletKind === "metamask" && walletChoice.preconnectedProvider) {
+              provider = walletChoice.preconnectedProvider;
+              fromWallet = walletChoice.preconnectedAddress;
+            } else if (walletChoice?.walletKind === "privy_evm" && evmWallets?.[0]) {
+              provider = await evmWallets[0].getEthereumProvider();
+              fromWallet = evmWallets[0].address;
             } else if (typeof window !== "undefined" && window.ethereum) {
               provider = window.ethereum;
               const accts = await provider.request({ method: "eth_requestAccounts" });
               fromWallet = Array.isArray(accts) ? accts[0] || "" : "";
+            } else if (evmWallets?.[0]) {
+              provider = await evmWallets[0].getEthereumProvider();
+              fromWallet = evmWallets[0].address;
             }
             if (!provider || !fromWallet) {
-              privy?.connectWallet?.();
               throw new Error(
                 "Connect an Ethereum/Base wallet (MetaMask, Rabby, or Privy) to fund your USDC prize pool before publishing.",
               );
@@ -692,21 +755,31 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
             if (!esc.solanaUsdc?.configured || !esc.solanaUsdc?.treasuryAddress) {
               throw new Error("Solana USDC escrow treasury is not configured on this deployment.");
             }
-            const privySol = solanaWallets?.[0] || null;
-            let injectedSol = null;
-            if (privySol?.address) {
+            const usePrivySol = walletChoice?.walletKind === "privy_sol";
+            const privySol = usePrivySol ? solanaWallets?.[0] || null : null;
+            let injectedSol = !usePrivySol ? walletChoice?.preconnectedProvider || null : null;
+
+            if (usePrivySol && privySol?.address) {
               fromWallet = privySol.address;
-            } else if (typeof window !== "undefined") {
-              injectedSol = window.phantom?.solana || window.solana || window.backpack?.solana || null;
+            } else if (injectedSol) {
+              fromWallet =
+                walletChoice?.preconnectedAddress || injectedSol.publicKey?.toString?.() || "";
+            } else {
+              // Fallback: prefer Phantom/Backpack/Solflare before embedded Privy wallet
+              injectedSol =
+                detectSolanaProvider("phantom") ||
+                detectSolanaProvider("backpack") ||
+                detectSolanaProvider("solflare");
               if (injectedSol?.connect) {
                 const resp = await injectedSol.connect();
                 fromWallet = resp?.publicKey?.toString?.() || injectedSol.publicKey?.toString?.() || "";
+              } else if (solanaWallets?.[0]?.address) {
+                fromWallet = solanaWallets[0].address;
               }
             }
             if (!fromWallet) {
-              privy?.connectWallet?.();
               throw new Error(
-                "Connect a Solana wallet (Phantom, Backpack, or Privy) to fund your USDC prize pool before publishing.",
+                "Select Phantom, Backpack, Solflare, or your Privy wallet to fund your USDC prize pool.",
               );
             }
 
@@ -738,20 +811,28 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
             tx.recentBlockhash = blockhash;
             tx.feePayer = new PublicKey(fromWallet);
 
-            setBusyStage("Confirm USDC transfer in your wallet…");
-            if (privySol && sendSolanaTx) {
+            const walletTitle =
+              walletChoice?.walletKind === "phantom"
+                ? "Phantom"
+                : walletChoice?.walletKind === "backpack"
+                  ? "Backpack"
+                  : walletChoice?.walletKind === "solflare"
+                    ? "Solflare"
+                    : "your wallet";
+            setBusyStage(`Confirm $${(grossCents / 100).toFixed(2)} USDC transfer in ${walletTitle}…`);
+            if (injectedSol?.signAndSendTransaction) {
+              const res = await injectedSol.signAndSendTransaction(tx);
+              signature = typeof res === "string" ? res : res?.signature || "";
+            } else if ((privySol || solanaWallets?.[0]) && sendSolanaTx) {
+              const targetPrivySol = privySol || solanaWallets[0];
               const receipt = await sendSolanaTx({
                 transaction: tx,
                 connection: conn,
-                address: privySol.address,
+                address: targetPrivySol.address,
               });
               signature = typeof receipt === "string" ? receipt : receipt?.signature || "";
-            } else if (injectedSol?.signAndSendTransaction) {
-              const res = await injectedSol.signAndSendTransaction(tx);
-              signature = typeof res === "string" ? res : res?.signature || "";
             } else {
-              privy?.connectWallet?.();
-              throw new Error("Connect a Solana wallet to sign your USDC deposit.");
+              throw new Error("Connect Phantom, Backpack, Solflare, or a Privy Solana wallet to sign.");
             }
             if (!signature) throw new Error("Wallet transaction was canceled.");
             effectiveRail = "solana_usdc";
@@ -2043,6 +2124,27 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
           <Link href="/terms">Terms</Link>
         </div>
       </footer>
+
+      <WalletPickerModal
+        open={walletPickerOpen}
+        onClose={() => setWalletPickerOpen(false)}
+        onSelectWallet={handleWalletChosen}
+        chainFamily={selectedRail.chainFamily}
+        railLabel={selectedRail.label}
+        networkLabel={
+          selectedRail.chainFamily === "solana"
+            ? DEFAULT_SOLANA_NETWORK === "mainnet-beta"
+              ? "Solana Mainnet"
+              : "Solana Devnet"
+            : selectedRail.evmChainId === 1
+              ? "Ethereum Mainnet"
+              : "Base Mainnet"
+        }
+        amountDollars={(grossCents / 100).toFixed(2)}
+        privySolAddress={solanaWallets?.[0]?.address || ""}
+        privyEvmAddress={evmWallets?.[0]?.address || ""}
+        busy={Boolean(busyStage)}
+      />
     </main>
   );
 }
