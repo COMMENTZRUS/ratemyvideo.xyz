@@ -21,6 +21,7 @@ import {
   computeRankWeights,
   distributeBountyNetOfFee,
   distributeEscrowCents,
+  rankReviewsForBounty,
   scoreReview,
 } from "../lib/rmv/bountyScoring.js";
 import { schemaSql } from "../lib/db/schema.js";
@@ -617,5 +618,61 @@ describe("YouTube video link parsing and embed URLs", () => {
     assert.equal(hookEmbed.pathname, "/embed/dQw4w9WgXcQ");
     assert.equal(hookEmbed.searchParams.get("end"), "15");
     assert.equal(hookEmbed.searchParams.get("start"), "3");
+  });
+});
+
+describe("AI pre-ranking with creator final-say re-ranking", () => {
+  const sampleReviews = [
+    {
+      id: "rev_spam",
+      body: "5/5 great video!",
+      scores: { hook: 5, pacing: 5, clarity: 5, emotion: 5, conversion: 5 },
+      keep_watching: "yes",
+      credibility_score: 0,
+    },
+    {
+      id: "rev_deep",
+      body: "The opening three seconds lose momentum because the title card lingers too long before showing the actual product transformation. Cut the intro by two seconds, tighten the audio cut at 0:14, and move the social proof overlay earlier so viewers immediately understand why this tool saves editing time.",
+      scores: { hook: 3, pacing: 4, clarity: 5, emotion: 4, conversion: 3 },
+      keep_watching: "maybe",
+      credibility_score: 80,
+    },
+    {
+      id: "rev_mid",
+      body: "Solid pacing in the middle section, though the CTA text at the end flashes too quickly on mobile screens to read cleanly.",
+      scores: { hook: 4, pacing: 4, clarity: 3, emotion: 4, conversion: 2 },
+      keep_watching: "yes",
+      credibility_score: 40,
+    },
+  ];
+
+  it("pre-ranks reviews by AI relevance & effort (placing deep critique above lazy 5/5 spam)", () => {
+    const ranked = rankReviewsForBounty(sampleReviews);
+    assert.deepEqual(
+      ranked.map((r) => r.id),
+      ["rev_deep", "rev_mid", "rev_spam"],
+    );
+    assert.equal(ranked[0].ai_rank, 1);
+    assert.equal(ranked[0].final_rank, 1);
+  });
+
+  it("lets the creator override the AI pre-rank via persisted creator_rank or Finish Campaign order", () => {
+    const withStoredRank = sampleReviews.map((r) =>
+      r.id === "rev_mid" ? { ...r, creator_rank: 1 } : r.id === "rev_deep" ? { ...r, creator_rank: 2 } : r,
+    );
+    const storedRanked = rankReviewsForBounty(withStoredRank);
+    assert.deepEqual(
+      storedRanked.map((r) => r.id),
+      ["rev_mid", "rev_deep", "rev_spam"],
+    );
+    assert.equal(storedRanked[0].ai_rank, 2);
+    assert.equal(storedRanked[0].final_rank, 1);
+
+    // Explicit order passed at Finish Campaign supersedes stored rank
+    const finishRanked = rankReviewsForBounty(withStoredRank, ["rev_deep", "rev_mid", "rev_spam"]);
+    assert.deepEqual(
+      finishRanked.map((r) => r.id),
+      ["rev_deep", "rev_mid", "rev_spam"],
+    );
   });
 });

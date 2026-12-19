@@ -131,8 +131,9 @@ function CommentNode({
             className="btn btn-sm btn-secondary"
             disabled={busyId === node.id}
             onClick={() => onUpvote(node.id)}
+            aria-label="Upvote comment"
           >
-            Upvote
+            ▲ Upvote
           </button>
           <button
             type="button"

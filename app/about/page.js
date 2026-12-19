@@ -25,13 +25,13 @@ const STEPS = [
   },
   {
     num: 4,
-    title: "Anti-spam quality scoring ranks the most helpful reviews",
-    body: "Instead of rewarding lazy spam like \"5/5 great video!\", RateMyVideo evaluates depth, specificity, completeness, and reviewer track record so genuinely thoughtful critics rise to the top.",
+    title: "AI pre-ranks reviews & the creator gets the final say",
+    body: "Instead of rewarding lazy spam like \"5/5 great video!\", our AI analyzes relevance and user effort to pre-rank comments inside the embedded Comment Protocol widget with upvote arrows—and the video creator has the final say to re-rank whichever comments were most helpful.",
   },
   {
     num: 5,
-    title: "Settlement releases 96.5% straight to winning wallets",
-    body: "When the round settles, 3.5% goes to RateMyVideo as the platform fee and the remaining 96.5% is divided to the exact penny and sent straight to the winners' USDC wallets—with a public receipt anyone can check.",
+    title: "Creator clicks Finish Campaign to distribute the prize pool",
+    body: "Once the creator confirms the final ranking and clicks Finish Campaign, 3.5% goes to RateMyVideo as the platform fee and the remaining 96.5% is divided to the exact penny and sent straight to the winners' USDC wallets—with a public receipt anyone can check.",
   },
 ];
 
@@ -252,9 +252,9 @@ export default function AboutPage() {
         <div className={styles.subBox}>
           <h3>How RateMyVideo Picks Winners (Without Letting Spam Win)</h3>
           <p>
-            If a site paid everyone who clicked &ldquo;5 stars,&rdquo; bots would flood every video. Instead,
-            RateMyVideo ranks critiques on five concrete quality signals—and{" "}
-            <strong>never gives extra points for handing out flattering 5/5 scores</strong>:
+            If a site paid everyone who clicked &ldquo;5 stars,&rdquo; bots would flood every video. Instead, our
+            system first ranks comments using <strong>AI analysis of relevance and user effort</strong> across five
+            anti-spam quality signals—and <strong>never gives extra points for flattering 5/5 spam</strong>:
           </p>
           <div className={styles.weightList}>
             {SCORE_WEIGHTS.map((w) => (
@@ -266,6 +266,28 @@ export default function AboutPage() {
                 <span className={styles.weightPct}>{w.pct}%</span>
               </div>
             ))}
+          </div>
+          <div className={styles.curationFlow}>
+            <div className={styles.curationStep}>
+              <span className={styles.curationBadge}>1 · AI Pre-Rank</span>
+              <p>
+                Comments are automatically ordered by AI analysis of relevance, depth, specificity, and user effort.
+              </p>
+            </div>
+            <div className={styles.curationStep}>
+              <span className={styles.curationBadge}>2 · Comment Protocol Widget</span>
+              <p>
+                Those ranked comments appear directly inside the embedded Comment Protocol widget with the same
+                familiar upvote arrows.
+              </p>
+            </div>
+            <div className={styles.curationStep}>
+              <span className={styles.curationBadge}>3 · Creator Final Say</span>
+              <p>
+                The video creator can re-rank comments based on what feedback was most helpful, then click{" "}
+                <strong>Finish Campaign</strong> to lock the final order and distribute the prize pool.
+              </p>
+            </div>
           </div>
         </div>
 

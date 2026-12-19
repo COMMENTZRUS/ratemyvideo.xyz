@@ -446,6 +446,41 @@
   text-align: right;
 }
 
+.curationFlow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 1.05rem;
+  padding-top: 1rem;
+  border-top: 1px dashed rgba(14, 132, 204, 0.22);
+}
+
+.curationStep {
+  background: #ffffff;
+  border: 1px solid rgba(14, 132, 204, 0.16);
+  border-radius: 0.9rem;
+  padding: 0.85rem 0.95rem;
+}
+
+.curationBadge {
+  display: inline-block;
+  margin-bottom: 0.4rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(11, 123, 194, 0.12), rgba(16, 185, 129, 0.14));
+  color: #0b5d96;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.curationStep p {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.48;
+  color: #355469;
+}
+
 /* Highway cards */
 .railCard {
   background: #f9fcff;
@@ -716,7 +751,8 @@
   }
 
   .statRow,
-  .twoCol {
+  .twoCol,
+  .curationFlow {
     grid-template-columns: 1fr;
   }
 
