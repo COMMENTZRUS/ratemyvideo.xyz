@@ -27,6 +27,7 @@ const postSchema = z
     chainId: z.coerce.number().int().optional(),
     tokenAddress: z.string().trim().max(128).optional().default(""),
     termsNote: z.string().trim().max(400).optional().default(""),
+    splitMode: z.enum(["equal", "weighted"]).optional().default("equal"),
   })
   .superRefine((val, ctx) => {
     if (val.chainFamily === "evm") {
@@ -85,6 +86,7 @@ export async function POST(req, context) {
     chainId: resolvedChainId,
     tokenAddress: resolvedToken,
     termsNote: body.termsNote,
+    splitMode: body.splitMode,
   });
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 400 });

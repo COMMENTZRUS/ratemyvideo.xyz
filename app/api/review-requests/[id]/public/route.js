@@ -55,6 +55,7 @@ export async function GET(req, context) {
         network: rawBounty.network || "",
         chain_id: rawBounty.chain_id ?? null,
         terms_note: rawBounty.terms_note || "",
+        split_mode: rawBounty.split_mode || "equal",
         created_at: rawBounty.created_at,
       }
     : null;
