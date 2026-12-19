@@ -12,6 +12,7 @@ import {
   PLATFORM_FEE_BPS,
   PLATFORM_FEE_PERCENT,
   computeBountyFeeSplit,
+  distributeBountyNetOfFee,
 } from "@/lib/rmv/bountyScoring";
 import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
 import {
@@ -44,6 +45,19 @@ const RULE_OPTIONS = [
   { id: "top20", label: "Top 20", summary: "top 20 commenters", type: "count", count: 20, pct: 100 },
   { id: "top40", label: "Top 40", summary: "top 40 commenters", type: "count", count: 40, pct: 100 },
   { id: "top100", label: "Top 100", summary: "top 100 commenters", type: "count", count: 100, pct: 100 },
+];
+
+const SPLIT_OPTIONS = [
+  {
+    id: "equal",
+    label: "Equal split",
+    hint: "Whole top pool gets paid equally",
+  },
+  {
+    id: "weighted",
+    label: "Weighted by rank (3× → 1/3×)",
+    hint: "#1 gets 3× avg · last in top pool gets 1/3 avg",
+  },
 ];
 
 function titleFromFilename(filename) {
@@ -124,6 +138,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
   const [customAmount, setCustomAmount] = useState("");
   const [railId, setRailId] = useState("solana");
   const [ruleId, setRuleId] = useState("top10");
+  const [splitMode, setSplitMode] = useState("equal"); // "equal" | "weighted"
 
   // Publishing progress
   const [busyStage, setBusyStage] = useState("");
@@ -390,6 +405,11 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
   const feeSplit = computeBountyFeeSplit(grossCents, PLATFORM_FEE_BPS);
   const selectedRail = RAIL_OPTIONS.find((r) => r.id === railId) || RAIL_OPTIONS[0];
   const selectedRule = RULE_OPTIONS.find((r) => r.id === ruleId) || RULE_OPTIONS[0];
+  const selectedSplit = SPLIT_OPTIONS.find((s) => s.id === splitMode) || SPLIT_OPTIONS[0];
+  const payoutPreview = useMemo(
+    () => distributeBountyNetOfFee(grossCents, selectedRule.count, PLATFORM_FEE_BPS, splitMode),
+    [grossCents, selectedRule.count, splitMode],
+  );
 
   const hasVideoReady = Boolean(
     selectedExistingVideo?.id || (sourceMode === "youtube" ? parsedYoutubeId : file),
@@ -564,7 +584,8 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
               network: selectedRail.chainFamily === "solana" ? selectedRail.solanaNetwork : undefined,
               chainId: selectedRail.chainFamily === "evm" ? Number(selectedRail.evmChainId) : undefined,
               tokenAddress,
-              termsNote: selectedRule.label,
+              termsNote: `${selectedRule.label} · ${selectedSplit.label}`,
+              splitMode,
             }),
           },
         );
@@ -584,7 +605,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
         reviewShareUrl,
         grossCents,
         railLabel: selectedRail.label,
-        ruleLabel: selectedRule.label,
+        ruleLabel: `${selectedRule.label} · ${selectedSplit.label}`,
       });
       setBountyRefreshKey((k) => k + 1);
       setStep(3);
@@ -1082,6 +1103,25 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                           ))}
                         </div>
                       </div>
+
+                      <div>
+                        <span className={styles.fieldLabel}>Payout split type</span>
+                        <div className={styles.pillRow}>
+                          {SPLIT_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`${styles.pill} ${splitMode === opt.id ? styles.pillSelected : ""}`}
+                              onClick={() => setSplitMode(opt.id)}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <p style={{ margin: "0.4rem 0 0", fontSize: "0.8rem", color: "#4f6d81" }}>
+                          {selectedSplit.hint}
+                        </p>
+                      </div>
                     </>
                   ) : null}
                 </div>
@@ -1094,10 +1134,35 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                         <strong className={styles.receiptStrong}>
                           ${(feeSplit.netPoolCents / 100).toFixed(2)} USDC
                         </strong>{" "}
-                        split across <strong>{selectedRule.summary}</strong> ({selectedRail.label})
+                        {splitMode === "weighted" ? (
+                          <>
+                            weighted across <strong>{selectedRule.summary}</strong>
+                            {payoutPreview.shares.length > 0 ? (
+                              <>
+                                {" "}
+                                (<strong>#1 ≈ ${(payoutPreview.topPayoutCents / 100).toFixed(2)}</strong> ·{" "}
+                                <strong>
+                                  #{selectedRule.count} ≈ ${(payoutPreview.bottomPayoutCents / 100).toFixed(2)}
+                                </strong>
+                                )
+                              </>
+                            ) : null}
+                          </>
+                        ) : (
+                          <>
+                            split equally across <strong>{selectedRule.summary}</strong>
+                            {payoutPreview.shares.length > 0 ? (
+                              <>
+                                {" "}
+                                (<strong>≈ ${(payoutPreview.topPayoutCents / 100).toFixed(2)} each</strong>)
+                              </>
+                            ) : null}
+                          </>
+                        )}{" "}
+                        · {selectedRail.label}
                       </span>
                       <span style={{ opacity: 0.8 }}>
-                        ${(feeSplit.platformFeeCents / 100).toFixed(2)} fee ({PLATFORM_FEE_PERCENT}%)
+                        ${(feeSplit.feeCents / 100).toFixed(2)} fee ({PLATFORM_FEE_PERCENT}%)
                       </span>
                     </>
                   ) : (

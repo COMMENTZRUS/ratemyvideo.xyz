@@ -64,6 +64,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
   const [evmChainId, setEvmChainId] = useState(8453);
   const [bountyDollars, setBountyDollars] = useState(25);
   const [payoutRuleType, setPayoutRuleType] = useState("count"); // "percent" | "count"
+  const [splitMode, setSplitMode] = useState("equal"); // "equal" | "weighted"
   const [topPct, setTopPct] = useState(20);
   const [topCount, setTopCount] = useState(10);
   const [reviewerTarget, setReviewerTarget] = useState(10);
@@ -301,6 +302,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
               chainId: chainFamily === "evm" ? Number(evmChainId) : undefined,
               tokenAddress,
               termsNote: combinedTerms.slice(0, 400),
+              splitMode,
             }),
           },
         );
@@ -837,6 +839,28 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
                 </div>
 
                 <div className="field">
+                  <label>Payout distribution</label>
+                  <div className="cta-row" style={{ marginBottom: "0.45rem" }}>
+                    <button
+                      type="button"
+                      className={splitMode === "equal" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
+                      onClick={() => setSplitMode("equal")}
+                    >
+                      Equal split
+                    </button>
+                    <button
+                      type="button"
+                      className={splitMode === "weighted" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
+                      onClick={() => setSplitMode("weighted")}
+                    >
+                      Weighted by rank (3× → 1/3×)
+                    </button>
+                  </div>
+                  <p className="muted" style={{ margin: "0 0 0.65rem", fontSize: "0.8rem" }}>
+                    {splitMode === "weighted"
+                      ? "Top-ranked comment earns 3× the average payout; the last ranked in the top pool earns 1/3 avg."
+                      : "Every winning commenter in the top pool receives an equal share."}
+                  </p>
                   <label htmlFor="wiz-target">Target commenter count</label>
                   <input
                     id="wiz-target"

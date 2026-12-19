@@ -285,12 +285,13 @@ export default function AboutPage() {
         </div>
 
         <div className={`${styles.subBox} ${styles.tintBox}`}>
-          <h3>Why 3.5% Instead of 20%–30%?</h3>
+          <h3>Two Ways to Split Payouts: Equal or Weighted by Rank</h3>
           <p>
-            Traditional creator marketplaces and card processors stack heavy platform cuts plus international payout
-            fees. Because USDC moves directly over open payment networks, RateMyVideo keeps a flat{" "}
-            <strong>3.5% fee</strong> (covering cloud video storage, anti-spam checks, and infrastructure) while sending{" "}
-            <strong>96.5% directly to commenters</strong>—even across borders.
+            Creators can choose between two transparent payout modes: <strong>Equal split</strong> (every winner in the
+            Top 10, 20, 40, or 100 pool receives the same share) or <strong>Weighted by rank</strong> (the #1 ranked
+            comment earns <strong>3× the average payout</strong> and payouts taper smoothly down to{" "}
+            <strong>1/3 of the average</strong> for the last ranked winner in the top pool). Both keep RateMyVideo&apos;s
+            flat <strong>3.5% fee</strong> and send <strong>96.5% directly to commenters</strong>.
           </p>
         </div>
       </section>

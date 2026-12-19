@@ -18,6 +18,7 @@ import { summarizeReviewSet } from "../lib/rmv/summarize.js";
 import {
   PLATFORM_FEE_BPS,
   computeBountyFeeSplit,
+  computeRankWeights,
   distributeBountyNetOfFee,
   distributeEscrowCents,
   scoreReview,
@@ -180,6 +181,29 @@ describe("Solana bounty & scoring fairness", () => {
       twentyFive.feeCents + twentyFive.shares.reduce((a, b) => a + b, 0),
       2_500,
     );
+  });
+
+  it("supports rank-weighted payouts where #1 gets 3x avg and #N gets 1/3 avg while summing exactly", () => {
+    for (const n of [10, 20, 40, 100]) {
+      const weights = computeRankWeights(n, "weighted");
+      const mean = weights.reduce((a, b) => a + b, 0) / n;
+      assert.ok(Math.abs(mean - 1) < 1e-6, `mean weight should be 1 for N=${n}`);
+      assert.ok(Math.abs(weights[0] - 3) < 1e-6, `top weight should be 3 for N=${n}`);
+      assert.ok(Math.abs(weights[n - 1] - 1 / 3) < 1e-6, `bottom weight should be 1/3 for N=${n}`);
+
+      const grossCents = 100_000; // $1,000.00
+      const res = distributeBountyNetOfFee(grossCents, n, PLATFORM_FEE_BPS, "weighted");
+      assert.equal(res.splitMode, "weighted");
+      assert.equal(res.shares.length, n);
+      assert.equal(res.shares.reduce((a, b) => a + b, 0), res.netPoolCents);
+
+      const avg = res.netPoolCents / n;
+      assert.ok(Math.abs(res.topPayoutCents - avg * 3) <= 1.5, `top payout ~3x avg for N=${n}`);
+      assert.ok(Math.abs(res.bottomPayoutCents - avg / 3) <= 1.5, `bottom payout ~1/3 avg for N=${n}`);
+      for (let i = 1; i < res.shares.length; i += 1) {
+        assert.ok(res.shares[i - 1] >= res.shares[i], `monotonically non-increasing for N=${n}`);
+      }
+    }
   });
 
   it("ranks constructive detailed critiques higher than 5/5 spam", () => {
