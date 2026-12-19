@@ -47,7 +47,7 @@ async function main() {
   }
   console.log("smoke: health =", { service: hj.service, warningCount: (hj.warnings || []).length });
 
-  for (const route of ["/discover", "/about", "/privacy", "/terms"]) {
+  for (const route of ["/discover", "/how-it-works", "/privacy", "/terms"]) {
     const r = await fetchWithTimeout(`${base}${route}`);
     await assertOk(`GET ${route}`, r);
   }
