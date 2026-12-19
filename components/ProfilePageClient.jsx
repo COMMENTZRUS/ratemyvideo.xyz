@@ -5,7 +5,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/SiteHeader";
 import { DirectMessagesPanel } from "@/components/DirectMessagesPanel";
-import { publicReviewerHandle } from "@/lib/api/validation";
+
+function formatProfileHandle(userId) {
+  const id = String(userId || "").trim();
+  return id.length >= 6 ? `reviewer_${id.slice(-6)}` : "reviewer";
+}
 
 export function ProfilePageClient() {
   const searchParams = useSearchParams();
@@ -119,7 +123,7 @@ export function ProfilePageClient() {
             <div className="item-card__head">
               <div>
                 <h1 style={{ marginBottom: "0.3rem" }}>
-                  Your Profile · {publicReviewerHandle(sessionUser.id)}
+                  Your Profile · {formatProfileHandle(sessionUser.id)}
                 </h1>
                 <div className="cta-row">
                   <span className="badge badge--ok">
