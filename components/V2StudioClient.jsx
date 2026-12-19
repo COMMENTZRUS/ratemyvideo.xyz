@@ -2,10 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { usePrivy } from "@privy-io/react-auth";
-import { useSolanaWallets } from "@privy-io/react-auth/solana";
+import { usePrivy, useWallets } from "@privy-io/react-auth";
+import { useSendTransaction, useSolanaWallets } from "@privy-io/react-auth/solana";
+import { Connection, PublicKey, Transaction } from "@solana/web3.js";
 import { put } from "@vercel/blob/client";
 import { EVM_CHAIN_CONFIG, SOLANA_NETWORK_CONFIG } from "@/lib/revenue/splitter";
+import {
+  centsToMicroUsdc,
+  createAssociatedTokenAccountIdempotentInstruction,
+  createSplTransferCheckedInstruction,
+  deriveAssociatedTokenAddress,
+  encodeErc20TransferCall,
+} from "@/lib/usdc/escrow";
 import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildEmbedScriptSnippet } from "@/lib/commentProtocol/embed";
 import {
@@ -35,8 +43,13 @@ const AMOUNT_PRESETS = [
   { label: "$100", value: 100 },
 ];
 
+const DEFAULT_SOLANA_NETWORK =
+  String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").toLowerCase() === "mainnet-beta"
+    ? "mainnet-beta"
+    : "devnet";
+
 const RAIL_OPTIONS = [
-  { id: "solana", label: "Solana USDC", chainFamily: "solana", solanaNetwork: "devnet" },
+  { id: "solana", label: "Solana USDC", chainFamily: "solana", solanaNetwork: DEFAULT_SOLANA_NETWORK },
   { id: "base", label: "Base USDC", chainFamily: "evm", evmChainId: 8453 },
   { id: "eth", label: "Ethereum USDC", chainFamily: "evm", evmChainId: 1 },
 ];
@@ -89,7 +102,15 @@ async function createServerSession(payload) {
 
 export function V2StudioClient({ hasPrivy = false }) {
   if (!hasPrivy) {
-    return <V2StudioInner hasPrivy={false} privy={null} solanaWallets={[]} />;
+    return (
+      <V2StudioInner
+        hasPrivy={false}
+        privy={null}
+        solanaWallets={[]}
+        evmWallets={[]}
+        sendSolanaTx={null}
+      />
+    );
   }
   return <V2PrivyConnected />;
 }
@@ -97,10 +118,20 @@ export function V2StudioClient({ hasPrivy = false }) {
 function V2PrivyConnected() {
   const privy = usePrivy();
   const { wallets: solanaWallets } = useSolanaWallets();
-  return <V2StudioInner hasPrivy privy={privy} solanaWallets={solanaWallets} />;
+  const { wallets: evmWallets } = useWallets();
+  const { sendTransaction: sendSolanaTx } = useSendTransaction();
+  return (
+    <V2StudioInner
+      hasPrivy
+      privy={privy}
+      solanaWallets={solanaWallets}
+      evmWallets={evmWallets}
+      sendSolanaTx={sendSolanaTx}
+    />
+  );
 }
 
-function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
+function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaTx }) {
   const fileInputRef = useRef(null);
   const toastTimerRef = useRef(null);
   const autoSyncRef = useRef("");
@@ -145,9 +176,10 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
   const [splitMode, setSplitMode] = useState("equal"); // "equal" | "weighted"
   const [generatingCode, setGeneratingCode] = useState(false);
 
-  // Publishing progress
+  // Publishing progress & draft funding gate
   const [busyStage, setBusyStage] = useState("");
   const [uploadPct, setUploadPct] = useState(0);
+  const [draftRequestId, setDraftRequestId] = useState("");
   const [published, setPublished] = useState(null);
   const [bountyRefreshKey, setBountyRefreshKey] = useState(0);
 
@@ -531,70 +563,37 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
         setFile(null);
       }
 
-      // 2. Save public/private visibility & optional one-time code gate
-      const isPublicLink = visibility === "public";
-      const codeGated = !isPublicLink && requireAccessCode;
-      setBusyStage(isPublicLink ? "Publishing public video link…" : "Creating private video link…");
-      setUploadPct(92);
-      const pubRes = await fetch(`/api/videos/${encodeURIComponent(targetVideo.id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          isPublic: isPublicLink,
-          visibility,
-          requireAccessCode: codeGated,
-        }),
-      });
-      if (!pubRes.ok) {
-        const j = await pubRes.json().catch(() => ({}));
-        throw new Error(j.error || "Could not update video visibility");
-      }
-
-      // 2b. If code-gated private link, mint the first one-time access code immediately
-      let initialCodes = [];
-      if (codeGated) {
-        setBusyStage("Generating one-time access code…");
-        const codeRes = await fetch(
-          `/api/videos/${encodeURIComponent(targetVideo.id)}/access-codes`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            credentials: "include",
-            body: JSON.stringify({ count: 1, label: "First private invite" }),
-          },
-        );
-        const codeJson = await codeRes.json().catch(() => ({}));
-        if (codeRes.ok && Array.isArray(codeJson.codes)) {
-          initialCodes = codeJson.codes;
+      // 2. Create (or reuse) draft review request — video stays unpublished until funded!
+      let requestId = draftRequestId;
+      if (!requestId) {
+        setBusyStage("Preparing campaign…");
+        setUploadPct(88);
+        const reqRes = await fetch("/api/review-requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            videoId: targetVideo.id,
+            goals: prompt.trim() || selectedRule.label,
+            reviewerTarget: selectedRule.count,
+            templateSlug: "general",
+            reviewMode,
+            hookSeconds: 10,
+          }),
+        });
+        const reqJson = await reqRes.json().catch(() => ({}));
+        if (!reqRes.ok || !reqJson.request?.id) {
+          throw new Error(reqJson.error || "Could not create feedback campaign");
         }
+        requestId = reqJson.request.id;
+        setDraftRequestId(requestId);
       }
 
-      // 3. Create review request
-      const reqRes = await fetch("/api/review-requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          videoId: targetVideo.id,
-          goals: prompt.trim() || selectedRule.label,
-          reviewerTarget: selectedRule.count,
-          templateSlug: "general",
-          reviewMode,
-          hookSeconds: 10,
-        }),
-      });
-      const reqJson = await reqRes.json().catch(() => ({}));
-      if (!reqRes.ok || !reqJson.request?.id) {
-        throw new Error(reqJson.error || "Could not create feedback link");
-      }
-
-      const requestId = reqJson.request.id;
-
-      // 4. Attach optional USDC bounty
+      // 3. If a paid USDC prize pool is selected, save bounty terms and FUND ON-CHAIN BEFORE PUBLISHING
+      let fundedTxRef = "";
       if (grossCents >= 100) {
-        setBusyStage("Saving USDC bounty terms…");
-        setUploadPct(96);
+        setBusyStage("Locking USDC bounty terms…");
+        setUploadPct(92);
         const tokenAddress =
           selectedRail.chainFamily === "evm"
             ? EVM_CHAIN_CONFIG[Number(selectedRail.evmChainId)]?.usdcAddress || ""
@@ -623,47 +622,260 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
           const j = await btyRes.json().catch(() => ({}));
           throw new Error(j.error || "Could not save USDC bounty terms");
         }
+
+        // Fetch escrow instructions & trigger wallet funding transaction right now
+        setBusyStage("Opening wallet to fund USDC prize pool…");
+        setUploadPct(94);
+        const escRes = await fetch(
+          `/api/solana/escrow-info?requestId=${encodeURIComponent(requestId)}`,
+          { credentials: "include" },
+        );
+        const esc = await escRes.json().catch(() => ({}));
+        if (!escRes.ok || !esc.configured) {
+          throw new Error(
+            esc.error || "On-chain escrow treasury is not configured for this payment rail.",
+          );
+        }
+
+        if (esc.bountyStatus !== "funded" && esc.bountyStatus !== "settled") {
+          const microUsdc = centsToMicroUsdc(grossCents);
+          let signature = "";
+          let fromWallet = "";
+          let effectiveRail = "solana_usdc";
+          let effectiveChainId;
+          let effectiveNetwork;
+          let effectiveTokenAddress = tokenAddress;
+
+          if (selectedRail.chainFamily === "evm") {
+            if (!esc.evmUsdc?.configured || !esc.evmUsdc?.treasuryAddress) {
+              throw new Error(
+                "Ethereum/Base USDC treasury is not configured yet — switch to Solana USDC to fund now.",
+              );
+            }
+            const chainCfg = EVM_CHAIN_CONFIG[Number(selectedRail.evmChainId)] || EVM_CHAIN_CONFIG[8453];
+            let provider = null;
+            const privyEvm = evmWallets?.[0] || null;
+            if (privyEvm) {
+              provider = await privyEvm.getEthereumProvider();
+              fromWallet = privyEvm.address;
+            } else if (typeof window !== "undefined" && window.ethereum) {
+              provider = window.ethereum;
+              const accts = await provider.request({ method: "eth_requestAccounts" });
+              fromWallet = Array.isArray(accts) ? accts[0] || "" : "";
+            }
+            if (!provider || !fromWallet) {
+              privy?.connectWallet?.();
+              throw new Error(
+                "Connect an Ethereum/Base wallet (MetaMask, Rabby, or Privy) to fund your USDC prize pool before publishing.",
+              );
+            }
+            try {
+              await provider.request({
+                method: "wallet_switchEthereumChain",
+                params: [{ chainId: `0x${Number(chainCfg.chainId).toString(16)}` }],
+              });
+            } catch {
+              // Wallet may already be on target chain or prompt directly
+            }
+            setBusyStage("Confirm USDC transfer in your wallet…");
+            const data = encodeErc20TransferCall(esc.evmUsdc.treasuryAddress, microUsdc);
+            const txHash = await provider.request({
+              method: "eth_sendTransaction",
+              params: [{ from: fromWallet, to: chainCfg.usdcAddress, data }],
+            });
+            if (!txHash) throw new Error("Wallet transaction was canceled.");
+            signature = String(txHash);
+            effectiveRail = "evm_usdc";
+            effectiveChainId = Number(chainCfg.chainId);
+            effectiveTokenAddress = chainCfg.usdcAddress;
+          } else {
+            if (!esc.solanaUsdc?.configured || !esc.solanaUsdc?.treasuryAddress) {
+              throw new Error("Solana USDC escrow treasury is not configured on this deployment.");
+            }
+            const privySol = solanaWallets?.[0] || null;
+            let injectedSol = null;
+            if (privySol?.address) {
+              fromWallet = privySol.address;
+            } else if (typeof window !== "undefined") {
+              injectedSol = window.phantom?.solana || window.solana || window.backpack?.solana || null;
+              if (injectedSol?.connect) {
+                const resp = await injectedSol.connect();
+                fromWallet = resp?.publicKey?.toString?.() || injectedSol.publicKey?.toString?.() || "";
+              }
+            }
+            if (!fromWallet) {
+              privy?.connectWallet?.();
+              throw new Error(
+                "Connect a Solana wallet (Phantom, Backpack, or Privy) to fund your USDC prize pool before publishing.",
+              );
+            }
+
+            const conn = new Connection(esc.solanaUsdc.rpcUrl, "confirmed");
+            const mint = esc.solanaUsdc.mintAddress;
+            const treasury = esc.solanaUsdc.treasuryAddress;
+            const sourceAta = deriveAssociatedTokenAddress(fromWallet, mint);
+            const destAta = deriveAssociatedTokenAddress(treasury, mint);
+
+            const tx = new Transaction();
+            tx.add(
+              createAssociatedTokenAccountIdempotentInstruction({
+                payer: fromWallet,
+                ata: destAta,
+                owner: treasury,
+                mint,
+              }),
+            );
+            tx.add(
+              createSplTransferCheckedInstruction({
+                sourceAta,
+                mint,
+                destinationAta: destAta,
+                owner: fromWallet,
+                amountMicroUsdc: microUsdc,
+              }),
+            );
+            const { blockhash } = await conn.getLatestBlockhash("confirmed");
+            tx.recentBlockhash = blockhash;
+            tx.feePayer = new PublicKey(fromWallet);
+
+            setBusyStage("Confirm USDC transfer in your wallet…");
+            if (privySol && sendSolanaTx) {
+              const receipt = await sendSolanaTx({
+                transaction: tx,
+                connection: conn,
+                address: privySol.address,
+              });
+              signature = typeof receipt === "string" ? receipt : receipt?.signature || "";
+            } else if (injectedSol?.signAndSendTransaction) {
+              const res = await injectedSol.signAndSendTransaction(tx);
+              signature = typeof res === "string" ? res : res?.signature || "";
+            } else {
+              privy?.connectWallet?.();
+              throw new Error("Connect a Solana wallet to sign your USDC deposit.");
+            }
+            if (!signature) throw new Error("Wallet transaction was canceled.");
+            effectiveRail = "solana_usdc";
+            effectiveNetwork = esc.solanaUsdc.network || selectedRail.solanaNetwork;
+            effectiveTokenAddress = mint;
+          }
+
+          setBusyStage("Verifying on-chain USDC deposit…");
+          setUploadPct(97);
+          const fundRes = await fetch(
+            `/api/review-requests/${encodeURIComponent(requestId)}/bounty/fund`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              body: JSON.stringify({
+                txRef: signature,
+                fromWallet,
+                rail: effectiveRail,
+                chainId: effectiveChainId,
+                network: effectiveNetwork,
+                tokenAddress: effectiveTokenAddress,
+              }),
+            },
+          );
+          const fundJson = await fundRes.json().catch(() => ({}));
+          if (!fundRes.ok) {
+            throw new Error(
+              fundJson.error ||
+                "Deposit sent, but on-chain confirmation is still settling — click retry below to verify and publish.",
+            );
+          }
+          fundedTxRef = signature;
+        }
       }
 
-      setUploadPct(100);
-      const videoShareUrl = videoThreadTarget(targetVideo.id).id;
-      const reviewShareUrl = reviewRequestThreadTarget(requestId).id;
-      setPublished({
-        video: {
-          ...targetVideo,
-          is_public: isPublicLink,
-          isPublic: isPublicLink,
-          visibility,
-          require_access_code: codeGated,
-          requireAccessCode: codeGated,
-        },
-        requestId,
-        videoShareUrl,
-        reviewShareUrl,
-        visibility,
-        requireAccessCode: codeGated,
-        accessCodes: initialCodes,
-        grossCents,
-        railLabel: selectedRail.label,
-        ruleLabel: `${selectedRule.label} · ${selectedSplit.label}`,
-      });
-      setBountyRefreshKey((k) => k + 1);
-      setStep(3);
-      flash(
-        "ok",
-        isPublicLink
-          ? "Your public video link is live on the site and ready to share!"
-          : codeGated
-            ? "Your private video link & one-time access code are ready to share!"
-            : "Your private direct link is ready to share!",
-      );
-      void Promise.all([refreshMyVideos(), refreshDiscover()]);
+      // 4. Prize pool is now funded (or Free) — publish the video link!
+      await finalizeAndPublish(targetVideo, requestId, Boolean(grossCents >= 100), fundedTxRef);
     } catch (err) {
-      flash("error", err?.message || "Publishing failed.");
+      setBountyRefreshKey((k) => k + 1);
+      flash("error", err?.message || "Funding or publishing failed.");
     } finally {
       setBusyStage("");
       setUploadPct(0);
     }
+  }
+
+  async function finalizeAndPublish(targetVideo, requestId, isFunded, fundedTxRef = "") {
+    const isPublicLink = visibility === "public";
+    const codeGated = !isPublicLink && requireAccessCode;
+    setBusyStage(isPublicLink ? "Publishing public video link…" : "Creating private video link…");
+    setUploadPct(98);
+
+    const pubRes = await fetch(`/api/videos/${encodeURIComponent(targetVideo.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        isPublic: isPublicLink,
+        visibility,
+        requireAccessCode: codeGated,
+      }),
+    });
+    if (!pubRes.ok) {
+      const j = await pubRes.json().catch(() => ({}));
+      throw new Error(j.error || "Could not publish video link");
+    }
+
+    let initialCodes = [];
+    if (codeGated) {
+      setBusyStage("Generating one-time access code…");
+      const codeRes = await fetch(
+        `/api/videos/${encodeURIComponent(targetVideo.id)}/access-codes`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ count: 1, label: "First private invite" }),
+        },
+      );
+      const codeJson = await codeRes.json().catch(() => ({}));
+      if (codeRes.ok && Array.isArray(codeJson.codes)) {
+        initialCodes = codeJson.codes;
+      }
+    }
+
+    setUploadPct(100);
+    const videoShareUrl = videoThreadTarget(targetVideo.id).id;
+    const reviewShareUrl = reviewRequestThreadTarget(requestId).id;
+    setPublished({
+      video: {
+        ...targetVideo,
+        is_public: isPublicLink,
+        isPublic: isPublicLink,
+        visibility,
+        require_access_code: codeGated,
+        requireAccessCode: codeGated,
+      },
+      requestId,
+      videoShareUrl,
+      reviewShareUrl,
+      visibility,
+      requireAccessCode: codeGated,
+      accessCodes: initialCodes,
+      grossCents,
+      funded: isFunded,
+      fundedTxRef,
+      railLabel: selectedRail.label,
+      ruleLabel: `${selectedRule.label} · ${selectedSplit.label}`,
+    });
+    setDraftRequestId("");
+    setBountyRefreshKey((k) => k + 1);
+    setStep(3);
+    flash(
+      "ok",
+      isFunded
+        ? `Prize pool funded ($${(grossCents / 100).toFixed(2)} USDC) & your link is live!`
+        : isPublicLink
+          ? "Your public video link is live on the site and ready to share!"
+          : codeGated
+            ? "Your private video link & one-time access code are ready to share!"
+            : "Your private direct link is ready to share!",
+    );
+    void Promise.all([refreshMyVideos(), refreshDiscover()]);
   }
 
   function startOver() {
@@ -674,6 +886,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
     setYoutubeAuthor("");
     lastFetchedYtRef.current = "";
     setSelectedExistingVideo(null);
+    setDraftRequestId("");
     setTitle("");
     setPrompt("");
     setPublished(null);
@@ -1270,6 +1483,24 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                   </div>
                 ) : null}
 
+                {draftRequestId && grossCents >= 100 && selectedExistingVideo && hasPrivy ? (
+                  <div className={styles.fundBox} style={{ marginTop: "0.85rem" }}>
+                    <p style={{ margin: "0 0 0.5rem", fontSize: "0.84rem", fontWeight: 700, color: "#153a52" }}>
+                      Complete USDC funding to publish your video link:
+                    </p>
+                    <SolanaFundButton
+                      requestId={draftRequestId}
+                      refreshKey={bountyRefreshKey}
+                      onFunded={() => {
+                        void finalizeAndPublish(selectedExistingVideo, draftRequestId, true).catch(
+                          (e) => flash("error", e?.message || "Could not finish publishing."),
+                        );
+                      }}
+                      flash={flash}
+                    />
+                  </div>
+                ) : null}
+
                 <div className={styles.actions}>
                   <button
                     type="button"
@@ -1283,8 +1514,12 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                     {busyStage
                       ? busyStage
                       : !sessionUser
-                        ? "Creator Login & Publish →"
-                        : "Publish & Get Share Link →"}
+                        ? grossCents >= 100
+                          ? `Creator Login & Fund $${(grossCents / 100).toFixed(2)} USDC →`
+                          : "Creator Login & Publish →"
+                        : grossCents >= 100
+                          ? `Fund $${(grossCents / 100).toFixed(2)} USDC & Publish →`
+                          : "Publish Free Link →"}
                   </button>
                 </div>
               </form>
@@ -1432,10 +1667,24 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets }) {
                   </button>
                 </div>
 
-                {published.grossCents >= 100 && hasPrivy ? (
+                {published.grossCents >= 100 && published.funded ? (
+                  <div
+                    className={styles.fundBox}
+                    style={{
+                      background: "rgba(231, 251, 242, 0.92)",
+                      borderColor: "rgba(16, 185, 129, 0.35)",
+                      color: "#0b5d40",
+                      fontWeight: 700,
+                      fontSize: "0.86rem",
+                    }}
+                  >
+                    ✓ Prize pool funded on-chain (${(published.grossCents / 100).toFixed(2)}{" "}
+                    {published.railLabel}) — locked in escrow and ready for commenters!
+                  </div>
+                ) : published.grossCents >= 100 && hasPrivy ? (
                   <div className={styles.fundBox}>
                     <p style={{ margin: "0 0 0.6rem", fontSize: "0.84rem", fontWeight: 700, color: "#153a52" }}>
-                      Optional: Fund your USDC bounty on-chain now
+                      Fund your USDC bounty on-chain
                     </p>
                     <SolanaFundButton
                       requestId={published.requestId}

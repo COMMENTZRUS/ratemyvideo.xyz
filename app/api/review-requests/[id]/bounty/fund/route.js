@@ -5,7 +5,6 @@ import { checkRateLimit } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 import { getReviewRequestById } from "@/lib/db/repositories";
 import {
-  getKycStatus,
   getLatestBountyForRequest,
   fundBountyEscrow,
   isTxRefUsed,
@@ -34,11 +33,6 @@ export async function POST(req, context) {
   if (!session?.userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!checkRateLimit(rateLimitKey(req, "rmv_bty_fund", session.userId), 20, 60_000)) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
-
-  const kyc = await getKycStatus(session.userId);
-  if (kyc.status !== "approved") {
-    return NextResponse.json({ error: "KYC approval required before funding escrow." }, { status: 403 });
   }
 
   const { id } = await context.params;

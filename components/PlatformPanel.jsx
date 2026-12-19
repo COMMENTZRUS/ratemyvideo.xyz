@@ -187,7 +187,7 @@ export function PlatformPanel({ reviewerProfile, onRefresh, flash }) {
           <span className={kycBadgeClass}>{kycStatus}</span>
         </div>
         <p className="muted">
-          KYC approval is required before creators can fund or settle Solana bounties.
+          Optional identity verification for higher payout tiers. No KYC is required to fund or settle USDC bounties with your wallet.
         </p>
         <div className="cta-row">
           <button

@@ -48,7 +48,6 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
   const [connectedEvm, setConnectedEvm] = useState("");
   const [pendingTx, setPendingTx] = useState(null); // { signature, fromWallet, rail, chainId, network, tokenAddress }
   const [localRefresh, setLocalRefresh] = useState(0);
-  const [startingKyc, setStartingKyc] = useState(false);
 
   const privySolWallet = solanaWallets[0] || null;
   const privyEvmWallet = evmWallets[0] || null;
@@ -136,32 +135,6 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
       setLoading(false);
     }
   }, [pendingTx, verifyOnServer, flash]);
-
-  const startKycInline = useCallback(async () => {
-    setStartingKyc(true);
-    try {
-      const res = await fetch("/api/kyc/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({}),
-      });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(j.error || "Could not start KYC");
-      }
-      if (j.status === "approved") {
-        flash?.("ok", "KYC approved — you can fund your USDC bounty now.");
-      } else {
-        flash?.("ok", `KYC status: ${j.status}. Check Payouts & Profile if further verification is needed.`);
-      }
-      setLocalRefresh((n) => n + 1);
-    } catch (e) {
-      flash?.("error", e?.message || "KYC start failed.");
-    } finally {
-      setStartingKyc(false);
-    }
-  }, [flash]);
 
   const connectExternalWallet = useCallback(async () => {
     if (selectedRail === "evm_usdc") {
@@ -499,26 +472,6 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
   }
   if (!escrow.configured) {
     return <p className="muted">{infoError || "On-chain escrow is not enabled on this deployment."}</p>;
-  }
-  if (!escrow.kycApproved) {
-    return (
-      <div className="msg error" role="alert" style={{ marginTop: "0.5rem" }}>
-        <div>
-          KYC status is <strong>{escrow.kycStatus}</strong>. Complete KYC to fund on-chain escrow
-          (you can still share your video link right away).
-        </div>
-        <div className="cta-row" style={{ marginTop: "0.5rem" }}>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            disabled={startingKyc}
-            onClick={startKycInline}
-          >
-            {startingKyc ? "Starting KYC…" : "Verify KYC now"}
-          </button>
-        </div>
-      </div>
-    );
   }
 
   const usdAmount = (Number(escrow.amountCents || 0) / 100).toFixed(2);

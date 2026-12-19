@@ -3,7 +3,7 @@ import { getSession } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
 import { getReviewRequestById } from "@/lib/db/repositories";
-import { getKycStatus, getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
+import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
 import { buildEscrowFundingParams } from "@/lib/solana/transfers.js";
 import { solanaConfigured } from "@/lib/solana/config.js";
 import { buildDualChainUsdcEscrowInfo } from "@/lib/usdc/escrow.js";
@@ -35,9 +35,6 @@ export async function GET(req) {
     });
   }
 
-  const kyc = await getKycStatus(session.userId);
-  const kycApproved = kyc?.status === "approved";
-
   const bountyAsset = String(bounty.asset || "USDC").toUpperCase();
   const bountyFamily = String(bounty.chain_family || "solana").toLowerCase() === "evm" ? "evm" : "solana";
   const dualChain = buildDualChainUsdcEscrowInfo({
@@ -67,8 +64,8 @@ export async function GET(req) {
     asset: bountyAsset,
     chainFamily: bountyFamily,
     termsNote: bounty.terms_note || "",
-    kycStatus: kyc?.status || "not_started",
-    kycApproved,
+    kycRequired: false,
+    kycApproved: true,
     requestId,
     ...dualChain,
   };

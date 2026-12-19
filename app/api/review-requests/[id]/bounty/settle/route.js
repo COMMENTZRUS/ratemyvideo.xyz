@@ -2,17 +2,13 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
-import { getKycStatus, settleBounty } from "@/lib/db/settlementRepositories";
+import { settleBounty } from "@/lib/db/settlementRepositories";
 
 export async function POST(req, context) {
   const session = await getSession();
   if (!session?.userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!checkRateLimit(rateLimitKey(req, "rmv_bty_settle", session.userId), 10, 60_000)) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
-  }
-  const kyc = await getKycStatus(session.userId);
-  if (kyc.status !== "approved") {
-    return NextResponse.json({ error: "KYC approval required before settlement." }, { status: 403 });
   }
   let body = {};
   try {
