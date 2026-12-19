@@ -70,7 +70,7 @@ export function LandingSections() {
 
       <footer className="section footer" id="campaign">
         <p>
-          ratemyvideo.xyz · <Link href="/about">about</Link> · <Link href="/dashboard">dashboard</Link> ·{" "}
+          ratemyvideo.xyz · <Link href="/how-it-works">how it works</Link> · <Link href="/dashboard">dashboard</Link> ·{" "}
           <Link href="/discover">discover</Link> · <Link href="/privacy">privacy</Link> ·{" "}
           <Link href="/terms">terms</Link>
         </p>
