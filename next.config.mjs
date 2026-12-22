@@ -2,7 +2,7 @@
 const commentProtocolOrigin =
   process.env.COMMENT_PROTOCOL_API_URL ||
   process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL ||
-  "https://commentprotocol.com";
+  "https://www.commentprotocol.com";
 
 const cspHeader = [
   "default-src 'self'",

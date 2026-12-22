@@ -5,11 +5,15 @@ import { usePrivy, useSignMessage, useWallets } from "@privy-io/react-auth";
 import { useSolanaWallets } from "@privy-io/react-auth/solana";
 import bs58 from "bs58";
 import {
+  fetchCommentProof,
   fetchReviewRequestThread,
   postReviewRequestComment,
   voteProtocolComment,
 } from "@/lib/commentProtocol/adapter.js";
+import { safeArweaveUrl } from "@/lib/commentProtocol/constants.js";
+import { verifyCommentLocally } from "@/lib/commentProtocol/lightVerifier.js";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target.js";
+import { ForceIncludeWatchdogBar } from "@/components/ForceIncludeWatchdogBar.jsx";
 
 function explorerClusterQuery() {
   const net = String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").toLowerCase();
@@ -31,6 +35,10 @@ function CommentNode({
   onSyncProof,
   reviewByProtocolId,
 }) {
+  const [inspecting, setInspecting] = useState(false);
+  const [proofDetail, setProofDetail] = useState(null);
+  const [proofErr, setProofErr] = useState("");
+
   const linked = reviewByProtocolId.get(node.id);
   const authorLabel =
     node.authorUsername ||
@@ -54,6 +62,10 @@ function CommentNode({
   const ipfsCid = String(
     node.cid || linked?.protocolCid || linked?.protocol_cid || "",
   ).trim();
+  const arweaveUrl = safeArweaveUrl(node.arweaveTxId, node.arweaveUrl);
+  const cleanForceTx = typeof node.forceIncludeTxSig === "string" ? node.forceIncludeTxSig.trim() : "";
+  const isForceIncluded = node.source === "solana_force_include" || Boolean(cleanForceTx);
+  const localVer = proofDetail?.localVerification || node.localVerification || null;
 
   // Comment Protocol Merkle batch anchors (node.commitTxSignature) are committed on Solana mainnet.
   const solscanHref = commitTx
@@ -63,15 +75,55 @@ function CommentNode({
     ? `/api/comment-protocol/api/v1/comment/${encodeURIComponent(node.id)}/proof`
     : "";
 
+  async function toggleInspectProof() {
+    if (proofDetail) {
+      setProofDetail(null);
+      setProofErr("");
+      return;
+    }
+    setInspecting(true);
+    setProofErr("");
+    try {
+      const fetched = await fetchCommentProof(node.id);
+      if (!fetched) {
+        setProofErr("Proof endpoint unavailable right now.");
+        return;
+      }
+      const merged = {
+        ...node,
+        merkleRoot: fetched.merkleRoot || node.merkleRoot,
+        leafHash: fetched.leafHash || fetched.cidHash || node.leafHash || node.cidHash,
+        leafIndex: typeof fetched.leafIndex === "number" ? fetched.leafIndex : node.leafIndex,
+        merkleProof: Array.isArray(fetched.merkleProof) ? fetched.merkleProof : node.merkleProof,
+        signature: fetched.signature || node.signature,
+        nonce: fetched.nonce || node.nonce,
+        client: fetched.client || node.client,
+        signedCreatedAt: fetched.signedCreatedAt || node.signedCreatedAt,
+        targetHash: fetched.targetHash || node.targetHash,
+        arweaveTxId: fetched.arweaveTxId || node.arweaveTxId,
+        source: fetched.source || node.source,
+      };
+      const localVerification = await verifyCommentLocally(merged);
+      setProofDetail({ ...fetched, localVerification });
+    } catch (e) {
+      setProofErr(e?.message || "Could not verify proof.");
+    } finally {
+      setInspecting(false);
+    }
+  }
+
   return (
     <li
       style={{
         marginLeft: Math.min(depth, 4) * 16,
         marginBottom: "0.75rem",
-        padding: "0.65rem 0.75rem",
-        borderRadius: 10,
-        background: "rgba(255,255,255,0.7)",
-        border: "1px solid rgba(112,155,180,0.2)",
+        padding: "0.75rem 0.9rem",
+        borderRadius: 14,
+        background: "rgba(255,255,255,0.88)",
+        border:
+          localVer?.status === "tampered"
+            ? "1px solid rgba(220, 38, 38, 0.45)"
+            : "1px solid rgba(112,155,180,0.22)",
       }}
     >
       <div
@@ -84,9 +136,26 @@ function CommentNode({
           gap: 6,
         }}
       >
-        <strong>{authorLabel}</strong>
-        {typeof node.score === "number" ? <span>· {node.score} pts</span> : null}
-        {commitmentStatus ? <span>· on-chain: {commitmentStatus}</span> : null}
+        <strong style={{ color: "#0e2536" }}>{authorLabel}</strong>
+        {typeof node.score === "number" ? <span>· ▲ {node.score}</span> : null}
+        {commitmentStatus ? <span>· {commitmentStatus}</span> : null}
+        {localVer?.status === "verified" ? (
+          <span
+            className="badge badge--ok"
+            title={localVer.summary}
+            style={{ fontSize: "0.73rem" }}
+          >
+            ✓ Verified locally
+          </span>
+        ) : localVer?.status === "tampered" ? (
+          <span
+            className="badge badge--warn"
+            title={localVer.summary}
+            style={{ fontSize: "0.73rem", color: "#991b1b" }}
+          >
+            ⚠ Unverified
+          </span>
+        ) : null}
         {commitTx ? (
           <a
             href={solscanHref}
@@ -94,9 +163,9 @@ function CommentNode({
             rel="noopener noreferrer"
             className="badge badge--ok"
             title={`Verified on Solana (${commitTx})`}
-            style={{ textDecoration: "none", fontSize: "0.75rem" }}
+            style={{ textDecoration: "none", fontSize: "0.73rem" }}
           >
-            ✓ Solana ({commitTx.slice(0, 8)}…)
+            ✓ Solana ({commitTx.slice(0, 8)}…) ↗
           </a>
         ) : verifiedOnChain && proofHref ? (
           <a
@@ -105,10 +174,40 @@ function CommentNode({
             rel="noopener noreferrer"
             className="badge badge--ok"
             title="View Comment Protocol Merkle inclusion proof"
-            style={{ textDecoration: "none", fontSize: "0.75rem" }}
+            style={{ textDecoration: "none", fontSize: "0.73rem" }}
           >
             ✓ On-chain proof
           </a>
+        ) : null}
+        {arweaveUrl ? (
+          <a
+            href={arweaveUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="badge badge--ok"
+            title="Permanent Arweave DA artifact"
+            style={{ textDecoration: "none", fontSize: "0.73rem" }}
+          >
+            ✓ Arweave ↗
+          </a>
+        ) : null}
+        {isForceIncluded ? (
+          cleanForceTx ? (
+            <a
+              href={`https://solscan.io/tx/${encodeURIComponent(cleanForceTx)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="badge badge--warn"
+              title="Force-included directly via Solana L1 SPL Memo"
+              style={{ textDecoration: "none", fontSize: "0.73rem" }}
+            >
+              ⚡ L1 Force-Included ↗
+            </a>
+          ) : (
+            <span className="badge badge--warn" style={{ fontSize: "0.73rem" }}>
+              ⚡ L1 Force-Included
+            </span>
+          )
         ) : null}
         {ipfsCid ? (
           <a
@@ -117,40 +216,92 @@ function CommentNode({
             rel="noopener noreferrer"
             className="badge"
             title={`Pinned on IPFS (${ipfsCid})`}
-            style={{ textDecoration: "none", fontSize: "0.75rem" }}
+            style={{ textDecoration: "none", fontSize: "0.73rem" }}
           >
             ✓ IPFS
           </a>
         ) : null}
       </div>
-      <div style={{ whiteSpace: "pre-wrap" }}>{node.body}</div>
-      {canInteract ? (
-        <div style={{ marginTop: 6, display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn btn-sm btn-secondary"
-            disabled={busyId === node.id}
-            onClick={() => onUpvote(node.id)}
-            aria-label="Upvote comment"
-          >
-            ▲ Upvote
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-secondary"
-            onClick={() => onReply(node.id)}
-          >
-            Reply
-          </button>
-          {linked?.id ? (
+      <div style={{ whiteSpace: "pre-wrap", color: "#142836" }}>{node.body}</div>
+      <div style={{ marginTop: 6, display: "flex", gap: 6, flexWrap: "wrap" }}>
+        {canInteract ? (
+          <>
             <button
               type="button"
               className="btn btn-sm btn-secondary"
-              disabled={busyId === linked.id}
-              onClick={() => onSyncProof(linked.id)}
+              disabled={busyId === node.id}
+              onClick={() => onUpvote(node)}
+              aria-label="Upvote comment"
             >
-              {busyId === linked.id ? "Syncing…" : "Sync on-chain proof"}
+              ▲ Upvote
             </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              onClick={() => onReply(node.id)}
+            >
+              Reply
+            </button>
+            {linked?.id ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                disabled={busyId === linked.id}
+                onClick={() => onSyncProof(linked.id)}
+              >
+                {busyId === linked.id ? "Syncing…" : "Sync on-chain proof"}
+              </button>
+            ) : null}
+          </>
+        ) : null}
+        {node.id ? (
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            disabled={inspecting}
+            onClick={toggleInspectProof}
+          >
+            {inspecting ? "Verifying…" : proofDetail ? "Hide proof" : "Verify proof"}
+          </button>
+        ) : null}
+      </div>
+      {proofErr ? (
+        <p className="muted" style={{ margin: "0.4rem 0 0", fontSize: "0.78rem", color: "#991b1b" }}>
+          {proofErr}
+        </p>
+      ) : null}
+      {proofDetail ? (
+        <div
+          style={{
+            marginTop: 8,
+            padding: "0.55rem 0.7rem",
+            borderRadius: 10,
+            background: "rgba(240, 249, 255, 0.85)",
+            border: "1px solid rgba(14, 165, 233, 0.22)",
+            fontSize: "0.76rem",
+            color: "#1e3a4c",
+          }}
+        >
+          <div>
+            <strong>Light-client check:</strong> {proofDetail.localVerification?.summary}
+          </div>
+          {proofDetail.merkleRoot ? (
+            <div>
+              <strong>Merkle root:</strong> <code>{proofDetail.merkleRoot.slice(0, 18)}…</code>
+              {typeof proofDetail.leafIndex === "number" ? ` (leaf #${proofDetail.leafIndex})` : ""}
+            </div>
+          ) : null}
+          {proofDetail.arweaveTxId ? (
+            <div>
+              <strong>Arweave DA:</strong>{" "}
+              <a
+                href={safeArweaveUrl(proofDetail.arweaveTxId, proofDetail.arweaveUrl) || "#"}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {proofDetail.arweaveTxId} ↗
+              </a>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -177,6 +328,7 @@ function CommentNode({
 
 function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
   const [thread, setThread] = useState([]);
+  const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState("");
   const target = useMemo(() => reviewRequestThreadTarget(requestId), [requestId]);
   const reviewByProtocolId = useMemo(() => {
@@ -188,27 +340,33 @@ function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
     return m;
   }, [reviews]);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      if (!requestId) return;
-      try {
-        const tree = await fetchReviewRequestThread(requestId);
-        if (!cancelled) setThread(tree);
-      } catch (e) {
-        if (!cancelled) setStatus(e?.message || "Could not load Comment Protocol thread.");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+  const reload = useCallback(async () => {
+    if (!requestId) return;
+    try {
+      const tree = await fetchReviewRequestThread(requestId);
+      setThread(tree);
+      setLoaded(true);
+    } catch (e) {
+      setStatus(e?.message || "Could not load Comment Protocol thread.");
+    }
   }, [requestId]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
 
   return (
     <div>
       <p className="muted" style={{ fontSize: "0.82rem" }}>
         Canonical thread: <code>{target.id}</code>
       </p>
+      <ForceIncludeWatchdogBar
+        targetUrl={target.id}
+        loadedComments={thread}
+        threadLoaded={loaded}
+        filterIsAll
+        onIngested={() => void reload()}
+      />
       {status ? (
         <p className="muted" role="status">
           {status}
@@ -240,6 +398,7 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
   const { wallets: evmWallets } = useWallets();
   const { wallets: solanaWallets } = useSolanaWallets();
   const [thread, setThread] = useState([]);
+  const [loaded, setLoaded] = useState(false);
   const [replyParent, setReplyParent] = useState("");
   const [replyBody, setReplyBody] = useState("");
   const [status, setStatus] = useState("");
@@ -262,26 +421,15 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
     try {
       const tree = await fetchReviewRequestThread(requestId);
       setThread(tree);
+      setLoaded(true);
     } catch (e) {
       setStatus(e?.message || "Failed to load thread");
     }
   }, [requestId]);
 
   useEffect(() => {
-    let active = true;
-    (async () => {
-      if (!requestId) return;
-      try {
-        const tree = await fetchReviewRequestThread(requestId);
-        if (active) setThread(tree);
-      } catch (e) {
-        if (active) setStatus(e?.message || "Failed to load thread");
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [requestId]);
+    void load();
+  }, [load]);
 
   const canInteract = Boolean(allowInteract && privy.authenticated);
 
@@ -296,22 +444,25 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
       return;
     }
 
-    // Prefer Solana wallet signing with wallet.signMessage (Uint8Array), fall back to EVM wallet
     const solWallet = solanaWallets[0];
     const evmWallet = evmWallets[0];
     const address = solWallet?.address || evmWallet?.address || "";
-    if (!address) {
-      setStatus("Connect a wallet to sign replies.");
+    const ownerId = privy.user?.id || "";
+    if (!ownerId && !address) {
+      setStatus("Sign in or connect a wallet to sign replies.");
       return;
     }
 
     setSubmitting(true);
     setStatus("");
     try {
-      const token = (await privy.getAccessToken?.()) || "";
+      const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
+      const token = (await getAccessToken()) || "";
       await postReviewRequestComment({
         requestId,
         walletAddress: address,
+        ownerId,
+        getAccessToken,
         body: cleanBody,
         parentId: replyParent || null,
         accessToken: token,
@@ -329,7 +480,7 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
       });
       setReplyBody("");
       setReplyParent("");
-      setStatus("Reply posted to Comment Protocol.");
+      setStatus("Reply signed & posted to Comment Protocol.");
       await load();
     } catch (e) {
       setStatus(e?.message || "Failed to post reply.");
@@ -338,14 +489,19 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
     }
   }
 
-  async function upvote(commentId) {
-    if (!canInteract) return;
-    setBusyId(commentId);
+  async function upvote(node) {
+    if (!canInteract || !node?.id) return;
+    setBusyId(node.id);
     setStatus("");
     try {
-      const token = (await privy.getAccessToken?.()) || "";
+      const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
+      const token = (await getAccessToken()) || "";
       if (!token) throw new Error("Sign in to upvote.");
-      await voteProtocolComment(commentId, true, token);
+      await voteProtocolComment(node.id, true, token, {
+        cid: node.cid || "",
+        ownerId: privy.user?.id || "",
+        getAccessToken,
+      });
       await load();
     } catch (e) {
       setStatus(e?.message || "Upvote failed.");
@@ -385,6 +541,13 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
       <p className="muted" style={{ fontSize: "0.82rem" }}>
         Canonical thread: <code>{target.id}</code>
       </p>
+      <ForceIncludeWatchdogBar
+        targetUrl={target.id}
+        loadedComments={thread}
+        threadLoaded={loaded}
+        filterIsAll
+        onIngested={() => void load()}
+      />
       {status ? (
         <p className="muted" role="status">
           {status}

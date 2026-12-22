@@ -5,6 +5,10 @@ import Link from "next/link";
 import { usePrivy } from "@privy-io/react-auth";
 import { useSolanaWallets } from "@privy-io/react-auth/solana";
 import { distributeEscrowCents } from "@/lib/rmv/bountyScoring.js";
+import {
+  postReviewRequestComment,
+  voteProtocolComment,
+} from "@/lib/commentProtocol/adapter.js";
 import { UsdcTipButton } from "@/components/UsdcTipButton";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import styles from "./VideoCommentPool.module.css";
@@ -287,6 +291,38 @@ function VideoCommentPoolInner({
         setNotice({ type: "error", text: j.error || "Could not post your comment." });
         return;
       }
+
+      // Best-effort silent 1-click delegated Ed25519 mirror to Comment Protocol (zero wallet popups)
+      if (j.reviewId && privy?.authenticated && privy?.user?.id) {
+        void (async () => {
+          try {
+            const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
+            const accessToken = (await getAccessToken()) || "";
+            const posted = await postReviewRequestComment({
+              requestId,
+              body: clean,
+              ownerId: privy.user.id,
+              getAccessToken,
+              accessToken,
+            });
+            if (posted?.id) {
+              await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/reviews`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify({
+                  reviewId: j.reviewId,
+                  protocolCommentId: posted.id,
+                  protocolCid: posted.cid || "",
+                }),
+              });
+            }
+          } catch {
+            // RateMyVideo pool comment is already persisted; protocol mirror is best-effort
+          }
+        })();
+      }
+
       setBody("");
       setShowRatings(false);
       setNotice({
@@ -326,6 +362,25 @@ function VideoCommentPoolInner({
             : r,
         ),
       );
+
+      // Best-effort silent 1-click ZK-verifiable Ed25519 vote mirror on Comment Protocol
+      const targetRev = reviews.find((r) => r.id === reviewId);
+      if (targetRev?.protocolCommentId && privy?.authenticated && privy?.user?.id) {
+        void (async () => {
+          try {
+            const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
+            const token = (await getAccessToken()) || "";
+            if (!token) return;
+            await voteProtocolComment(targetRev.protocolCommentId, Boolean(j.upvoted), token, {
+              cid: targetRev.protocolCid || "",
+              ownerId: privy.user.id,
+              getAccessToken,
+            });
+          } catch {
+            // Local upvote is already persisted
+          }
+        })();
+      }
     } catch (err) {
       setNotice({ type: "error", text: err?.message || "Could not save upvote." });
     } finally {

@@ -19,6 +19,7 @@ import {
 } from "@/lib/usdc/escrow";
 import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildEmbedScriptSnippet } from "@/lib/commentProtocol/embed";
+import { clearWebDelegatedSession } from "@/lib/commentProtocol/webSessionKey";
 import {
   PLATFORM_FEE_BPS,
   PLATFORM_FEE_PERCENT,
@@ -377,6 +378,7 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
   }, [hasPrivy, privy, solanaWallets, loadSession, flash]);
 
   const handleSignOut = useCallback(async () => {
+    clearWebDelegatedSession();
     try {
       await fetch("/api/auth/session", { method: "DELETE", credentials: "include" });
       await privy?.logout?.();
