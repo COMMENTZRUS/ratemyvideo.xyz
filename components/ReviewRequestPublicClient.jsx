@@ -2,17 +2,22 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { SiteHeader } from "@/components/SiteHeader";
 import { VideoCommentPool } from "@/components/VideoCommentPool";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target";
 
 export function ReviewRequestPublicClient({ requestId }) {
+  const router = useRouter();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [seekSec, setSeekSec] = useState(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletingVideo, setDeletingVideo] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const canonicalShareUrl = reviewRequestThreadTarget(requestId).id;
 
@@ -147,8 +152,70 @@ export function ReviewRequestPublicClient({ requestId }) {
             <Link href="/dashboard" className="btn btn-primary btn-sm">
               Open Studio
             </Link>
+            {data.isOwner && req.videoId ? (
+              confirmDelete ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={deletingVideo}
+                    onClick={async () => {
+                      setDeletingVideo(true);
+                      setDeleteError("");
+                      try {
+                        const res = await fetch(`/api/videos/${encodeURIComponent(req.videoId)}`, {
+                          method: "DELETE",
+                          credentials: "include",
+                        });
+                        const j = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                          setDeleteError(j.error || "Could not delete video.");
+                          return;
+                        }
+                        router.push("/?view=mine");
+                        router.refresh();
+                      } catch (err) {
+                        setDeleteError(err?.message || "Could not delete video.");
+                      } finally {
+                        setDeletingVideo(false);
+                      }
+                    }}
+                  >
+                    {deletingVideo ? "Deleting…" : "Confirm delete"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={deletingVideo}
+                    onClick={() => {
+                      setConfirmDelete(false);
+                      setDeleteError("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => {
+                    setConfirmDelete(true);
+                    setDeleteError("");
+                  }}
+                >
+                  Delete video
+                </button>
+              )
+            ) : null}
           </div>
         </div>
+
+        {deleteError ? (
+          <p className="msg error" role="alert" style={{ marginBottom: "0.75rem" }}>
+            {deleteError}
+          </p>
+        ) : null}
 
         {req.brief ? <p className="lede">{req.brief}</p> : null}
 

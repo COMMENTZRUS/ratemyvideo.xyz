@@ -625,6 +625,34 @@
   border-color: #0b84cc;
 }
 
+.btnDanger {
+  appearance: none;
+  border: 1px solid rgba(200, 74, 94, 0.36);
+  background: rgba(255, 236, 239, 0.92);
+  color: #8f1d2e;
+  font-family: inherit;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 0.62rem 1.2rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.btnDanger:hover:not(:disabled) {
+  background: rgba(254, 215, 222, 0.96);
+  border-color: rgba(200, 74, 94, 0.58);
+}
+
+.btnDanger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .btnSm {
   padding: 0.44rem 0.85rem;
   font-size: 0.8rem;
