@@ -154,6 +154,10 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
   const [discoverVideos, setDiscoverVideos] = useState([]);
   const [discoverLoading, setDiscoverLoading] = useState(true);
   const [activeWatchVideo, setActiveWatchVideo] = useState(null);
+  const [confirmDeleteVideoId, setConfirmDeleteVideoId] = useState("");
+  const [deletingVideoId, setDeletingVideoId] = useState("");
+
+  const myVideoIdSet = useMemo(() => new Set(myVideos.map((v) => v.id)), [myVideos]);
 
   // 3-step studio state
   const [step, setStep] = useState(1);
@@ -260,6 +264,34 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
       // ignore
     }
   }, []);
+
+  const handleDeleteVideo = useCallback(
+    async (video) => {
+      if (!video?.id) return;
+      setDeletingVideoId(video.id);
+      try {
+        const res = await fetch(`/api/videos/${encodeURIComponent(video.id)}`, {
+          method: "DELETE",
+          credentials: "include",
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(j.error || "Could not delete video.");
+        }
+        setConfirmDeleteVideoId("");
+        setActiveWatchVideo((curr) => (curr?.id === video.id ? null : curr));
+        setSelectedExistingVideo((curr) => (curr?.id === video.id ? null : curr));
+        setPublished((curr) => (curr?.video?.id === video.id ? null : curr));
+        await Promise.all([refreshMyVideos(), refreshDiscover()]);
+        flash("ok", `Deleted "${video.title || "video"}".`);
+      } catch (err) {
+        flash("error", err?.message || "Could not delete video.");
+      } finally {
+        setDeletingVideoId("");
+      }
+    },
+    [refreshMyVideos, refreshDiscover, flash],
+  );
 
   useEffect(() => {
     let active = true;
@@ -1948,6 +1980,36 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
                   >
                     Full page ↗
                   </Link>
+                  {myVideoIdSet.has(activeWatchVideo.id) ? (
+                    confirmDeleteVideoId === activeWatchVideo.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`${styles.btnDanger} ${styles.btnSm}`}
+                          disabled={deletingVideoId === activeWatchVideo.id}
+                          onClick={() => handleDeleteVideo(activeWatchVideo)}
+                        >
+                          {deletingVideoId === activeWatchVideo.id ? "Deleting…" : "Confirm delete"}
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.btnSecondary} ${styles.btnSm}`}
+                          disabled={deletingVideoId === activeWatchVideo.id}
+                          onClick={() => setConfirmDeleteVideoId("")}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`${styles.btnDanger} ${styles.btnSm}`}
+                        onClick={() => setConfirmDeleteVideoId(activeWatchVideo.id)}
+                      >
+                        Delete video
+                      </button>
+                    )
+                  ) : null}
                   <button
                     type="button"
                     className={`${styles.btnSecondary} ${styles.btnSm}`}
@@ -2042,6 +2104,36 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
                         >
                           {copiedKey === `watch-${v.id}` ? "Copied ✓" : "Copy link"}
                         </button>
+                        {myVideoIdSet.has(v.id) ? (
+                          confirmDeleteVideoId === v.id ? (
+                            <>
+                              <button
+                                type="button"
+                                className={`${styles.btnDanger} ${styles.btnSm}`}
+                                disabled={deletingVideoId === v.id}
+                                onClick={() => handleDeleteVideo(v)}
+                              >
+                                {deletingVideoId === v.id ? "Deleting…" : "Confirm"}
+                              </button>
+                              <button
+                                type="button"
+                                className={`${styles.btnSecondary} ${styles.btnSm}`}
+                                disabled={deletingVideoId === v.id}
+                                onClick={() => setConfirmDeleteVideoId("")}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className={`${styles.btnDanger} ${styles.btnSm}`}
+                              onClick={() => setConfirmDeleteVideoId(v.id)}
+                            >
+                              Delete
+                            </button>
+                          )
+                        ) : null}
                       </div>
                     </div>
                   </article>
@@ -2142,6 +2234,34 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
                       >
                         ✉ Invite via DM
                       </Link>
+                      {confirmDeleteVideoId === v.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className={`${styles.btnDanger} ${styles.btnSm}`}
+                            disabled={deletingVideoId === v.id}
+                            onClick={() => handleDeleteVideo(v)}
+                          >
+                            {deletingVideoId === v.id ? "Deleting…" : "Confirm delete"}
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.btnSecondary} ${styles.btnSm}`}
+                            disabled={deletingVideoId === v.id}
+                            onClick={() => setConfirmDeleteVideoId("")}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className={`${styles.btnDanger} ${styles.btnSm}`}
+                          onClick={() => setConfirmDeleteVideoId(v.id)}
+                        >
+                          Delete video
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

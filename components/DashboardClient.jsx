@@ -134,6 +134,7 @@ function DashboardInner() {
   const [bountyDrafts, setBountyDrafts] = useState({});
   const [bountyRefreshKey, setBountyRefreshKey] = useState(0);
   const [busyAction, setBusyAction] = useState("");
+  const [confirmDeleteVideoId, setConfirmDeleteVideoId] = useState("");
 
   // Review queue state
   const [watchingRequestId, setWatchingRequestId] = useState("");
@@ -450,6 +451,7 @@ function DashboardInner() {
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Delete failed");
       if (reqVideoId === video.id) setReqVideoId("");
+      setConfirmDeleteVideoId("");
       await refreshLists();
       flash("ok", `Deleted "${video.title}".`);
     } catch (err) {
@@ -1062,14 +1064,35 @@ function DashboardInner() {
                             >
                               {isPublic ? "Make private" : "Publish to Discover"}
                             </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger"
-                              disabled={busyAction === `delvid:${v.id}`}
-                              onClick={() => deleteVideo(v)}
-                            >
-                              Delete
-                            </button>
+                            {confirmDeleteVideoId === v.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-danger"
+                                  disabled={busyAction === `delvid:${v.id}`}
+                                  onClick={() => deleteVideo(v)}
+                                >
+                                  {busyAction === `delvid:${v.id}` ? "Deleting…" : "Confirm delete"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-secondary"
+                                  disabled={busyAction === `delvid:${v.id}`}
+                                  onClick={() => setConfirmDeleteVideoId("")}
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger"
+                                disabled={busyAction === `delvid:${v.id}`}
+                                onClick={() => setConfirmDeleteVideoId(v.id)}
+                              >
+                                Delete video
+                              </button>
+                            )}
                           </div>
                         </div>
                         {showingPreview ? (

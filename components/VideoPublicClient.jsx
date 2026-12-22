@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { SiteHeader } from "@/components/SiteHeader";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import { VideoCommentPool } from "@/components/VideoCommentPool";
@@ -20,11 +21,15 @@ function formatBountyRail(bounty) {
 }
 
 export function VideoPublicClient({ videoId }) {
+  const router = useRouter();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [copiedKey, setCopiedKey] = useState("");
   const [seekSec, setSeekSec] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletingVideo, setDeletingVideo] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   // Visitor one-time access code unlock state
   const [codeInput, setCodeInput] = useState("");
@@ -225,6 +230,28 @@ export function VideoPublicClient({ videoId }) {
     }
   }
 
+  async function handleDeleteVideo() {
+    setDeletingVideo(true);
+    setDeleteError("");
+    try {
+      const res = await fetch(`/api/videos/${encodeURIComponent(videoId)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDeleteError(j.error || "Could not delete video.");
+        return;
+      }
+      router.push("/?view=mine");
+      router.refresh();
+    } catch (err) {
+      setDeleteError(err?.message || "Could not delete video.");
+    } finally {
+      setDeletingVideo(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="site">
@@ -379,8 +406,50 @@ export function VideoPublicClient({ videoId }) {
                 Open Studio
               </Link>
             )}
+            {data.isOwner ? (
+              confirmDelete ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={deletingVideo}
+                    onClick={handleDeleteVideo}
+                  >
+                    {deletingVideo ? "Deleting…" : "Confirm delete"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={deletingVideo}
+                    onClick={() => {
+                      setConfirmDelete(false);
+                      setDeleteError("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => {
+                    setConfirmDelete(true);
+                    setDeleteError("");
+                  }}
+                >
+                  Delete video
+                </button>
+              )
+            ) : null}
           </div>
         </div>
+
+        {deleteError ? (
+          <p className="msg error" role="alert" style={{ marginBottom: "0.75rem" }}>
+            {deleteError}
+          </p>
+        ) : null}
 
         {video.description ? <p className="lede">{video.description}</p> : null}
 
