@@ -6,6 +6,7 @@ import { rateLimitKey } from "@/lib/api/helpers";
 import {
   listPublicReviewsForRequest,
   getReviewRequestById,
+  getReviewVotesSummary,
   getVideoById,
 } from "@/lib/db/repositories";
 import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
@@ -70,6 +71,10 @@ export async function GET(req, context) {
 
   const rawReviews = (await listPublicReviewsForRequest(id)) || [];
   const rankedReviews = rankReviewsForBounty(rawReviews);
+  const { counts: voteCounts, viewerVoted } = await getReviewVotesSummary(
+    rankedReviews.map((r) => r.id),
+    session?.userId || "",
+  );
   const rawBounty = await getLatestBountyForRequest(id);
   const feeSplit = rawBounty
     ? computeBountyFeeSplit(
@@ -129,6 +134,8 @@ export async function GET(req, context) {
       aiRank: r.ai_rank,
       finalRank: r.final_rank,
       creatorRank: r.creator_rank ?? null,
+      upvoteCount: voteCounts.get(r.id) || 0,
+      viewerUpvoted: viewerVoted.has(r.id),
       createdAt: r.created_at || r.createdAt,
     })),
     bounty,

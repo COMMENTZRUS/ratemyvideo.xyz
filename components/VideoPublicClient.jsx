@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { SiteHeader } from "@/components/SiteHeader";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
-import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
+import { VideoCommentPool } from "@/components/VideoCommentPool";
 import { UsdcTipButton } from "@/components/UsdcTipButton";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { EVM_CHAIN_CONFIG } from "@/lib/revenue/splitter";
@@ -24,6 +24,7 @@ export function VideoPublicClient({ videoId }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [copiedKey, setCopiedKey] = useState("");
+  const [seekSec, setSeekSec] = useState(null);
 
   // Visitor one-time access code unlock state
   const [codeInput, setCodeInput] = useState("");
@@ -413,6 +414,7 @@ export function VideoPublicClient({ videoId }) {
             rmvVideoId={video.id}
             fallbackBlobUrl={video.blobUrl || ""}
             title={video.title}
+            seekToSeconds={seekSec}
           />
         ) : null}
 
@@ -631,19 +633,16 @@ export function VideoPublicClient({ videoId }) {
         </section>
       ) : null}
 
-      <section className="panel">
-        <h2 style={{ marginBottom: "0.25rem" }}>Comments</h2>
-        <p className="muted" style={{ marginTop: 0, fontSize: "0.86rem" }}>
-          Embedded automatically via Comment Protocol — share this link anywhere and comments stay
-          synced across RateMyVideo, Comment Protocol, and the browser extension.
-        </p>
-        <CommentProtocolEmbed
-          targetUrl={shareUrl}
-          shareUrl={shareUrl}
-          minHeight={480}
-          title={`Comment Protocol discussion for ${video.title}`}
-        />
-      </section>
+      <VideoCommentPool
+        requestId={openRequests[0]?.id || data.bounty?.reviewRequestId || data.reviewRequests?.[0]?.id || ""}
+        videoId={video.id}
+        videoTitle={video.title}
+        shareUrl={shareUrl}
+        isOwner={Boolean(data.isOwner)}
+        bounty={data.bounty}
+        onSeekSeconds={(sec) => setSeekSec(sec)}
+        onPoolChanged={() => void load()}
+      />
     </div>
   );
 }

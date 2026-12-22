@@ -57,6 +57,7 @@ import {
   verifyPrivateVideoUnlockToken,
 } from "../lib/rmv/accessCodes.js";
 import { getStore } from "../lib/db/memoryStore.js";
+import { getReviewVotesSummary, toggleReviewVote } from "../lib/db/repositories.js";
 import { listPublicVideos, updateVideoMeta } from "../lib/db/platformRepositories.js";
 import {
   createVideoAccessCodes,
@@ -958,5 +959,43 @@ describe("Solana Mainnet browser RPC proxy & escrow info", () => {
       if (prevTreasury === undefined) delete process.env.SOLANA_ESCROW_TREASURY;
       else process.env.SOLANA_ESCROW_TREASURY = prevTreasury;
     }
+  });
+});
+
+describe("Comment pool upvotes", () => {
+  it("toggles per-user upvotes idempotently and summarizes counts and viewer state", async () => {
+    const db = getStore();
+    const reviewId = "rev_vote_unit_1";
+    db.reviews.push({
+      id: reviewId,
+      requestId: "req_vote_unit_1",
+      reviewerUserId: "usr_author_1",
+      body: "Tighten the opening 3 seconds with a sharper visual hook.",
+      createdAt: new Date().toISOString(),
+    });
+
+    const first = await toggleReviewVote({ reviewId, userId: "usr_voter_a" });
+    assert.equal(first.ok, true);
+    assert.equal(first.upvoted, true);
+    assert.equal(first.upvoteCount, 1);
+
+    const second = await toggleReviewVote({ reviewId, userId: "usr_voter_b" });
+    assert.equal(second.ok, true);
+    assert.equal(second.upvoted, true);
+    assert.equal(second.upvoteCount, 2);
+
+    const summary = await getReviewVotesSummary([reviewId], "usr_voter_a");
+    assert.equal(summary.counts.get(reviewId), 2);
+    assert.equal(summary.viewerVoted.has(reviewId), true);
+
+    // Toggling again removes the upvote cleanly
+    const undo = await toggleReviewVote({ reviewId, userId: "usr_voter_a" });
+    assert.equal(undo.ok, true);
+    assert.equal(undo.upvoted, false);
+    assert.equal(undo.upvoteCount, 1);
+
+    const afterSummary = await getReviewVotesSummary([reviewId], "usr_voter_a");
+    assert.equal(afterSummary.counts.get(reviewId), 1);
+    assert.equal(afterSummary.viewerVoted.has(reviewId), false);
   });
 });
