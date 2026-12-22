@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { getRmvAppId } from "@/lib/commentProtocol/constants";
+import { computeTargetHash } from "@/lib/commentProtocol/target";
 import {
   buildDomainEmbedSrc,
   buildEmbedScriptSnippet,
@@ -11,14 +12,100 @@ import {
   resolveCommentProtocolEmbedOrigin,
 } from "@/lib/commentProtocol/embed";
 
+function formatShortDate(iso) {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+function ProtocolCommentCard({ node, depth = 0 }) {
+  const author =
+    node.authorUsername ||
+    (typeof node.authorWallet === "string" && node.authorWallet
+      ? `${node.authorWallet.slice(0, 6)}…${node.authorWallet.slice(-4)}`
+      : "commenter");
+  const commitTx = typeof node.commitTxSignature === "string" ? node.commitTxSignature.trim() : "";
+
+  return (
+    <div
+      style={{
+        marginLeft: Math.min(depth, 4) * 16,
+        marginBottom: 10,
+        padding: "0.75rem 0.9rem",
+        borderRadius: 14,
+        border: "1px solid rgba(108, 152, 178, 0.22)",
+        background: "rgba(255, 255, 255, 0.95)",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 6,
+          fontSize: "0.78rem",
+          color: "#466478",
+          marginBottom: 4,
+        }}
+      >
+        <strong style={{ color: "#0e2536" }}>{author}</strong>
+        {node.createdAt ? <span>· {formatShortDate(node.createdAt)}</span> : null}
+        {typeof node.score === "number" ? <span>· ▲ {node.score}</span> : null}
+        {commitTx ? (
+          <a
+            href={`https://solscan.io/tx/${encodeURIComponent(commitTx)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="badge badge--ok"
+            style={{ textDecoration: "none", fontSize: "0.72rem" }}
+          >
+            ✓ Solana proof
+          </a>
+        ) : node.verifiedOnChain ? (
+          <span className="badge badge--ok" style={{ fontSize: "0.72rem" }}>
+            ✓ Verified on-chain
+          </span>
+        ) : null}
+      </div>
+      <div
+        style={{
+          fontSize: "0.9rem",
+          lineHeight: 1.5,
+          color: "#142836",
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+        }}
+      >
+        {node.body}
+      </div>
+      {Array.isArray(node.replies) && node.replies.length > 0 ? (
+        <div style={{ marginTop: 8 }}>
+          {node.replies.map((reply) => (
+            <ProtocolCommentCard key={reply.id} node={reply} depth={depth + 1} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
- * Drop-in Comment Protocol embedded comments widget (matching https://www.commentprotocol.com/developers).
+ * RateMyVideo cloud-themed Comment Protocol widget & embed code builder.
  *
- * - Automatically embeds per-video Comment Protocol comments with origin-verified
- *   `commentprotocol:resize` postMessage auto-sizing.
- * - Supports both `protocol` mode (exact per-video URL signed comments + Solana proof badges)
- *   and `domain` mode (domain thread + live USDC prize pool + inline composer).
- * - Exposes one-click "Copy share link" and "Embed code" (`embed.js` 1-line script) controls.
+ * - Renders per-video Comment Protocol comments natively in RateMyVideo's cloud-glass UI
+ *   via `/api/comment-protocol/api/v1/thread/...` so it never clashes with a black iframe box
+ *   or exposes raw upstream "Thread 500" errors if commentprotocol.com is temporarily offline.
+ * - Exposes one-click "Copy share link", 1-line `<script src=".../embed.js">` snippet,
+ *   and "Open thread ↗" controls.
  */
 export function CommentProtocolEmbed({
   targetUrl,
@@ -42,6 +129,10 @@ export function CommentProtocolEmbed({
   const clampedInitialHeight = Math.min(3000, Math.max(260, Number(minHeight) || 420));
 
   const [mode, setMode] = useState(defaultMode === "domain" ? "domain" : "protocol");
+  const [sort, setSort] = useState("reputation");
+  const [comments, setComments] = useState([]);
+  const [threadState, setThreadState] = useState("loading"); // loading | ready | unavailable
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [iframeHeight, setIframeHeight] = useState(clampedInitialHeight);
   const [showCode, setShowCode] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
@@ -65,6 +156,48 @@ export function CommentProtocolEmbed({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [embedId, embedOrigin]);
+
+  useEffect(() => {
+    if (!targetUrl) return undefined;
+    let cancelled = false;
+    setThreadState("loading");
+
+    (async () => {
+      try {
+        const hash = await computeTargetHash("url", targetUrl);
+        const qs = new URLSearchParams({
+          appId: resolvedAppId,
+          sort,
+          filter: "all",
+        });
+        const res = await fetch(
+          `/api/comment-protocol/api/v1/thread/${encodeURIComponent(hash)}?${qs.toString()}`,
+          { signal: AbortSignal.timeout(8_000) },
+        );
+        if (!res.ok) {
+          if (!cancelled) {
+            setComments([]);
+            setThreadState("unavailable");
+          }
+          return;
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled) {
+          setComments(Array.isArray(data.comments) ? data.comments : []);
+          setThreadState("ready");
+        }
+      } catch {
+        if (!cancelled) {
+          setComments([]);
+          setThreadState("unavailable");
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetUrl, resolvedAppId, sort, reloadNonce]);
 
   const copyText = useCallback(async (key, text) => {
     if (!text || typeof navigator === "undefined" || !navigator.clipboard) return;
@@ -132,11 +265,12 @@ export function CommentProtocolEmbed({
   return (
     <div
       style={{
-        marginTop: compact ? "0.65rem" : "1rem",
-        border: "1px solid rgba(102, 148, 174, 0.3)",
-        borderRadius: 12,
+        marginTop: compact ? "0.5rem" : "0.75rem",
+        border: "1px solid rgba(14, 165, 233, 0.22)",
+        borderRadius: 18,
         overflow: "hidden",
-        background: "rgba(255, 255, 255, 0.72)",
+        background: "rgba(255, 255, 255, 0.88)",
+        boxShadow: "0 10px 26px rgba(12, 66, 118, 0.08)",
       }}
     >
       <div
@@ -146,13 +280,14 @@ export function CommentProtocolEmbed({
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
-          padding: compact ? "0.45rem 0.65rem" : "0.55rem 0.8rem",
-          borderBottom: "1px solid rgba(102, 148, 174, 0.22)",
-          background: "rgba(236, 245, 250, 0.85)",
+          padding: compact ? "0.55rem 0.75rem" : "0.7rem 0.95rem",
+          borderBottom: "1px solid rgba(14, 165, 233, 0.14)",
+          background:
+            "linear-gradient(135deg, rgba(239, 249, 255, 0.95) 0%, rgba(236, 253, 245, 0.8) 100%)",
         }}
       >
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-          <strong style={{ fontSize: "0.84rem" }}>Comment Protocol</strong>
+          <strong style={{ fontSize: "0.86rem", color: "#0e2536" }}>Comment Protocol</strong>
           <button
             type="button"
             className={mode === "protocol" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
@@ -165,11 +300,8 @@ export function CommentProtocolEmbed({
             className={mode === "domain" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
             onClick={() => setMode("domain")}
           >
-            Domain pool &amp; Tipping
+            Domain pool
           </button>
-          <span className="muted" style={{ fontSize: "0.75rem" }}>
-            Commenters sign in &amp; tip with Comment Protocol below
-          </span>
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
@@ -207,9 +339,9 @@ export function CommentProtocolEmbed({
       {showCode && scriptSnippet ? (
         <div
           style={{
-            padding: "0.65rem 0.8rem",
-            borderBottom: "1px solid rgba(102, 148, 174, 0.22)",
-            background: "#131c24",
+            padding: "0.75rem 0.95rem",
+            borderBottom: "1px solid rgba(14, 165, 233, 0.14)",
+            background: "#0f2230",
             color: "#d8f3dc",
           }}
         >
@@ -248,21 +380,129 @@ export function CommentProtocolEmbed({
         </div>
       ) : null}
 
-      <iframe
-        key={iframeSrc}
-        src={iframeSrc}
-        title={title}
-        loading="lazy"
-        allow="clipboard-write; publickey-credentials-get"
-        style={{
-          width: "100%",
-          minHeight: `${clampedInitialHeight}px`,
-          height: `${iframeHeight}px`,
-          border: 0,
-          display: "block",
-          background: "transparent",
-        }}
-      />
+      {mode === "domain" && threadState === "ready" ? (
+        <iframe
+          key={iframeSrc}
+          src={iframeSrc}
+          title={title}
+          loading="lazy"
+          allow="clipboard-write; publickey-credentials-get"
+          style={{
+            width: "100%",
+            minHeight: `${clampedInitialHeight}px`,
+            height: `${iframeHeight}px`,
+            border: 0,
+            display: "block",
+            background: "transparent",
+          }}
+        />
+      ) : (
+        <div style={{ padding: "0.95rem 1.05rem" }}>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              marginBottom: "0.75rem",
+              fontSize: "0.78rem",
+              color: "#466478",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <span>Sort:</span>
+              {["reputation", "newest", "verified_human_first"].map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setSort(opt)}
+                  className={sort === opt ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
+                  style={{ fontSize: "0.74rem", padding: "0.2rem 0.58rem" }}
+                >
+                  {opt.replace(/_/g, " ")}
+                </button>
+              ))}
+            </div>
+            <span style={{ fontSize: "0.75rem", color: "#527084" }}>
+              Synced with Comment Protocol v1
+            </span>
+          </div>
+
+          {threadState === "loading" ? (
+            <p className="muted" style={{ margin: "0.5rem 0", fontSize: "0.86rem" }}>
+              Checking Comment Protocol thread…
+            </p>
+          ) : threadState === "unavailable" ? (
+            <div
+              style={{
+                padding: "1rem 1.1rem",
+                borderRadius: 14,
+                border: "1px dashed rgba(14, 165, 233, 0.32)",
+                background: "rgba(240, 249, 255, 0.78)",
+              }}
+            >
+              <p style={{ margin: "0 0 0.35rem", fontWeight: 700, fontSize: "0.9rem", color: "#0e2536" }}>
+                External Comment Protocol sync is temporarily offline
+              </p>
+              <p className="muted" style={{ margin: "0 0 0.7rem", fontSize: "0.83rem" }}>
+                You can still post comments, upvote, tip, and settle the USDC prize pool right here
+                in the <strong>Prize Pool</strong> tab. Your share link and embed code remain ready
+                to copy above.
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                >
+                  Retry sync
+                </button>
+                {openThreadHref ? (
+                  <a
+                    href={openThreadHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-sm btn-secondary"
+                  >
+                    Open on commentprotocol.com ↗
+                  </a>
+                ) : null}
+              </div>
+            </div>
+          ) : comments.length === 0 ? (
+            <div
+              style={{
+                padding: "1.15rem",
+                textAlign: "center",
+                borderRadius: 14,
+                border: "1px dashed rgba(14, 165, 233, 0.28)",
+                background: "rgba(244, 250, 255, 0.72)",
+              }}
+            >
+              <p className="muted" style={{ margin: "0 0 0.6rem", fontSize: "0.86rem" }}>
+                No external Comment Protocol comments synced for this link yet.
+              </p>
+              {openThreadHref ? (
+                <a
+                  href={openThreadHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-sm btn-primary"
+                >
+                  Post on Comment Protocol ↗
+                </a>
+              ) : null}
+            </div>
+          ) : (
+            <div>
+              {comments.map((node) => (
+                <ProtocolCommentCard key={node.id} node={node} depth={0} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
