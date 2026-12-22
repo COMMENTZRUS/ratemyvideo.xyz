@@ -10,6 +10,7 @@ import {
   isValidEvmAddress,
 } from "@/lib/revenue/splitter";
 import {
+  browserSolanaRpcUrl,
   centsToMicroUsdc,
   createAssociatedTokenAccountIdempotentInstruction,
   createSplTransferCheckedInstruction,
@@ -17,6 +18,7 @@ import {
   encodeErc20BalanceOfCall,
   encodeErc20TransferCall,
   formatMicroUsdc,
+  waitForSolanaTxConfirmed,
 } from "@/lib/usdc/escrow";
 
 function formatSol(lamports) {
@@ -154,7 +156,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
       return;
     }
 
-    const provider = typeof window !== "undefined" ? window.solana || window.phantom?.solana : null;
+    const provider = typeof window !== "undefined" ? window.phantom?.solana || window.solana : null;
     if (!provider) {
       flash?.("error", "No injected Solana wallet found — use your Privy Solana wallet or install Phantom/Backpack.");
       return;
@@ -185,7 +187,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
     setLoading(true);
     flash?.("", "");
     try {
-      const conn = new Connection(solCfg.rpcUrl, "confirmed");
+      const conn = new Connection(browserSolanaRpcUrl(solCfg.rpcUrl), "confirmed");
       const fromPubkey = new PublicKey(activeSolAddress);
       const treasuryPubkey = new PublicKey(solCfg.treasuryAddress);
       const mintPubkey = new PublicKey(solCfg.usdcMint);
@@ -226,7 +228,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
       }
 
       const destAta = deriveAssociatedTokenAddress(treasuryPubkey, mintPubkey);
-      const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+      const { blockhash } = await conn.getLatestBlockhash("confirmed");
 
       const tx = new Transaction({
         feePayer: fromPubkey,
@@ -256,7 +258,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
         });
         signature = sent.signature;
       } else {
-        const provider = typeof window !== "undefined" ? window.solana || window.phantom?.solana : null;
+        const provider = typeof window !== "undefined" ? window.phantom?.solana || window.solana : null;
         if (!provider?.signAndSendTransaction) {
           throw new Error("Connected Solana wallet does not support signAndSendTransaction.");
         }
@@ -276,7 +278,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
       setPendingTx(txInfo);
       flash?.("ok", "SPL USDC transfer submitted — waiting for Solana confirmation…");
 
-      await conn.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
+      await waitForSolanaTxConfirmed(conn, signature, 25_000);
       await verifyOnServer(txInfo);
     } catch (e) {
       flash?.("error", e?.message || "Solana USDC funding failed");
@@ -387,7 +389,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
     setLoading(true);
     flash?.("", "");
     try {
-      const conn = new Connection(escrow.rpcUrl, "confirmed");
+      const conn = new Connection(browserSolanaRpcUrl(escrow.rpcUrl), "confirmed");
       const fromPubkey = new PublicKey(activeSolAddress);
       const toPubkey = new PublicKey(escrow.treasuryAddress);
 
@@ -405,7 +407,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
         );
       }
 
-      const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+      const { blockhash } = await conn.getLatestBlockhash("confirmed");
       const tx = new Transaction({
         feePayer: fromPubkey,
         recentBlockhash: blockhash,
@@ -426,7 +428,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
         });
         signature = sent.signature;
       } else {
-        const provider = typeof window !== "undefined" ? window.solana || window.phantom?.solana : null;
+        const provider = typeof window !== "undefined" ? window.phantom?.solana || window.solana : null;
         if (!provider?.signAndSendTransaction) {
           throw new Error("Connected Solana wallet does not support signAndSendTransaction.");
         }
@@ -442,7 +444,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
       setPendingTx(txInfo);
       flash?.("ok", "SOL transaction submitted — waiting for Solana confirmation…");
 
-      await conn.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
+      await waitForSolanaTxConfirmed(conn, signature, 25_000);
       await verifyOnServer(txInfo);
     } catch (e) {
       flash?.("error", e?.message || "SOL funding failed");
@@ -580,8 +582,10 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
                 ? `EVM: ${activeEvmAddress.slice(0, 6)}…${activeEvmAddress.slice(-4)}`
                 : "Connect EVM wallet"
               : activeSolAddress
-                ? `Solana: ${activeSolAddress.slice(0, 6)}…${activeSolAddress.slice(-4)}`
-                : "Connect Solana wallet"}
+                ? privySolWallet && activeSolAddress === privySolWallet.address
+                  ? "Use Phantom / Browser Wallet"
+                  : `Solana: ${activeSolAddress.slice(0, 6)}…${activeSolAddress.slice(-4)}`
+                : "Connect Phantom / Browser Wallet"}
           </button>
         </div>
       )}

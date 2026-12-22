@@ -93,6 +93,8 @@ import {
 import { extractProofCommitment } from "../lib/onchain/reviewAttestation.js";
 import {
   ERC20_TRANSFER_TOPIC,
+  browserSolanaRpcUrl,
+  buildDualChainUsdcEscrowInfo,
   centsToMicroUsdc,
   computeSplTokenDelta,
   createAssociatedTokenAccountIdempotentInstruction,
@@ -920,5 +922,41 @@ describe("Direct USDC tipping (Solana SPL USDC & Ethereum/Base ERC20 USDC)", () 
     const summary = await getTipSummary({ videoId: "vid_tip_1" });
     assert.equal(summary.totalCents, 1500);
     assert.equal(summary.count, 2);
+  });
+});
+
+describe("Solana Mainnet browser RPC proxy & escrow info", () => {
+  it("routes browser Solana connections through same-origin /api/solana/rpc and returns usdcMint in escrow info", () => {
+    const prevWindow = globalThis.window;
+    const prevNet = process.env.NEXT_PUBLIC_SOLANA_NETWORK;
+    const prevTreasury = process.env.SOLANA_ESCROW_TREASURY;
+    try {
+      globalThis.window = { location: { origin: "https://ratemyvideo.xyz" } };
+      assert.equal(
+        browserSolanaRpcUrl("https://api.mainnet-beta.solana.com"),
+        "https://ratemyvideo.xyz/api/solana/rpc",
+      );
+
+      delete globalThis.window;
+      assert.equal(
+        browserSolanaRpcUrl("https://api.mainnet-beta.solana.com"),
+        "https://api.mainnet-beta.solana.com",
+      );
+
+      process.env.NEXT_PUBLIC_SOLANA_NETWORK = "mainnet-beta";
+      process.env.SOLANA_ESCROW_TREASURY = "AhfHKkMaqAxjNFQet2LdNzEKqTegYA4Wf82iYRSsKiP6";
+      const esc = buildDualChainUsdcEscrowInfo({ amountCents: 1000 });
+      assert.equal(esc.solanaUsdc.configured, true);
+      assert.equal(esc.solanaUsdc.network, "mainnet-beta");
+      assert.equal(esc.solanaUsdc.usdcMint, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+      assert.equal(esc.solanaUsdc.treasuryAddress, "AhfHKkMaqAxjNFQet2LdNzEKqTegYA4Wf82iYRSsKiP6");
+    } finally {
+      if (prevWindow === undefined) delete globalThis.window;
+      else globalThis.window = prevWindow;
+      if (prevNet === undefined) delete process.env.NEXT_PUBLIC_SOLANA_NETWORK;
+      else process.env.NEXT_PUBLIC_SOLANA_NETWORK = prevNet;
+      if (prevTreasury === undefined) delete process.env.SOLANA_ESCROW_TREASURY;
+      else process.env.SOLANA_ESCROW_TREASURY = prevTreasury;
+    }
   });
 });

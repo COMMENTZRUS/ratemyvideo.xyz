@@ -6,6 +6,7 @@ import { useWallets } from "@privy-io/react-auth";
 import { useSendTransaction, useSolanaWallets } from "@privy-io/react-auth/solana";
 import { Connection, PublicKey, Transaction } from "@solana/web3.js";
 import {
+  browserSolanaRpcUrl,
   centsToMicroUsdc,
   createAssociatedTokenAccountIdempotentInstruction,
   createSplTransferCheckedInstruction,
@@ -132,7 +133,7 @@ function UsdcTipButtonInner({
       throw new Error("Connect a Solana wallet (Phantom, Backpack, or Privy) to send a USDC tip.");
     }
 
-    const conn = new Connection(rpcUrl, "confirmed");
+    const conn = new Connection(browserSolanaRpcUrl(rpcUrl), "confirmed");
     const payerPk = new PublicKey(payerAddress);
     const sourceAta = deriveAssociatedTokenAddress(payerAddress, mint);
     const destAta = deriveAssociatedTokenAddress(solDest, mint);
