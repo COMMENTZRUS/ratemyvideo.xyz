@@ -8,11 +8,14 @@ import { Connection, PublicKey, Transaction } from "@solana/web3.js";
 import { put } from "@vercel/blob/client";
 import { EVM_CHAIN_CONFIG, SOLANA_NETWORK_CONFIG } from "@/lib/revenue/splitter";
 import {
+  browserSolanaRpcUrl,
   centsToMicroUsdc,
   createAssociatedTokenAccountIdempotentInstruction,
   createSplTransferCheckedInstruction,
   deriveAssociatedTokenAddress,
   encodeErc20TransferCall,
+  formatMicroUsdc,
+  waitForSolanaTxConfirmed,
 } from "@/lib/usdc/escrow";
 import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildEmbedScriptSnippet } from "@/lib/commentProtocol/embed";
@@ -783,10 +786,52 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
               );
             }
 
-            const conn = new Connection(esc.solanaUsdc.rpcUrl, "confirmed");
-            const mint = esc.solanaUsdc.mintAddress;
+            const conn = new Connection(browserSolanaRpcUrl(esc.solanaUsdc.rpcUrl), "confirmed");
+            const mint = esc.solanaUsdc.usdcMint || esc.solanaUsdc.mintAddress || tokenAddress;
             const treasury = esc.solanaUsdc.treasuryAddress;
-            const sourceAta = deriveAssociatedTokenAddress(fromWallet, mint);
+            if (!mint || !treasury) {
+              throw new Error("Solana USDC mint or treasury address is missing.");
+            }
+
+            const fromPk = new PublicKey(fromWallet);
+            const mintPk = new PublicKey(mint);
+            const walletTitle =
+              walletChoice?.walletKind === "phantom"
+                ? "Phantom"
+                : walletChoice?.walletKind === "backpack"
+                  ? "Backpack"
+                  : walletChoice?.walletKind === "solflare"
+                    ? "Solflare"
+                    : "your wallet";
+
+            setBusyStage(`Checking USDC balance in ${walletTitle}…`);
+            const solBalance = await conn.getBalance(fromPk, "confirmed");
+            if (solBalance < 15_000) {
+              throw new Error(
+                `Insufficient SOL for network fees in ${walletTitle} on ${esc.solanaUsdc.network || "Solana"} — add a tiny amount of SOL (0.005 SOL) to cover transaction gas.`,
+              );
+            }
+
+            const tokenAccounts = await conn.getParsedTokenAccountsByOwner(fromPk, {
+              mint: mintPk,
+            });
+            let sourceAta = deriveAssociatedTokenAddress(fromWallet, mint);
+            let bestSourceAmount = 0n;
+            let totalUsdc = 0n;
+            for (const acc of tokenAccounts.value || []) {
+              const amt = BigInt(acc?.account?.data?.parsed?.info?.tokenAmount?.amount || "0");
+              totalUsdc += amt;
+              if (amt > bestSourceAmount) {
+                bestSourceAmount = amt;
+                sourceAta = acc.pubkey;
+              }
+            }
+            if (totalUsdc < microUsdc || bestSourceAmount < microUsdc) {
+              throw new Error(
+                `Insufficient USDC in ${walletTitle} (${esc.solanaUsdc.network || "Solana"}): wallet has ${formatMicroUsdc(totalUsdc)}, need ${formatMicroUsdc(microUsdc)}.`,
+              );
+            }
+
             const destAta = deriveAssociatedTokenAddress(treasury, mint);
 
             const tx = new Transaction();
@@ -809,16 +854,8 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
             );
             const { blockhash } = await conn.getLatestBlockhash("confirmed");
             tx.recentBlockhash = blockhash;
-            tx.feePayer = new PublicKey(fromWallet);
+            tx.feePayer = fromPk;
 
-            const walletTitle =
-              walletChoice?.walletKind === "phantom"
-                ? "Phantom"
-                : walletChoice?.walletKind === "backpack"
-                  ? "Backpack"
-                  : walletChoice?.walletKind === "solflare"
-                    ? "Solflare"
-                    : "your wallet";
             setBusyStage(`Confirm $${(grossCents / 100).toFixed(2)} USDC transfer in ${walletTitle}…`);
             if (injectedSol?.signAndSendTransaction) {
               const res = await injectedSol.signAndSendTransaction(tx);
@@ -835,6 +872,8 @@ function V2StudioInner({ hasPrivy, privy, solanaWallets, evmWallets, sendSolanaT
               throw new Error("Connect Phantom, Backpack, Solflare, or a Privy Solana wallet to sign.");
             }
             if (!signature) throw new Error("Wallet transaction was canceled.");
+            setBusyStage("Waiting for Solana confirmation…");
+            await waitForSolanaTxConfirmed(conn, signature, 25_000);
             effectiveRail = "solana_usdc";
             effectiveNetwork = esc.solanaUsdc.network || selectedRail.solanaNetwork;
             effectiveTokenAddress = mint;
