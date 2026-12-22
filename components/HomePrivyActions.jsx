@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePrivy } from "@privy-io/react-auth";
+import { clearWebDelegatedSession } from "@/lib/commentProtocol/webSessionKey";
 
 async function createServerSession(payload) {
   const res = await fetch("/api/auth/session", {
@@ -80,6 +81,7 @@ export function HomePrivyActions() {
 
   async function logout() {
     setErr("");
+    clearWebDelegatedSession();
     try {
       await fetch("/api/auth/session", { method: "DELETE", credentials: "include" });
       await privy.logout?.();

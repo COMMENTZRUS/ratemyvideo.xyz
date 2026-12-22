@@ -19,6 +19,7 @@ import {
   fetchReviewRequestThread,
   postReviewRequestComment,
 } from "@/lib/commentProtocol/adapter";
+import { clearWebDelegatedSession } from "@/lib/commentProtocol/webSessionKey";
 import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
 import { pickPanoramaPlaybackId, pickRmvVideoIdForPlayback } from "@/lib/panoramaMarket";
 
@@ -318,6 +319,7 @@ function DashboardInner() {
   }
 
   async function handleLogout() {
+    clearWebDelegatedSession();
     try {
       await fetch("/api/auth/session", { method: "DELETE", credentials: "include" });
       await privy.logout?.();
@@ -712,15 +714,19 @@ function DashboardInner() {
       const solWallet = solanaWallets[0];
       const evmWallet = evmWallets[0];
       const walletAddress = solWallet?.address || evmWallet?.address || "";
+      const ownerId = privy.user?.id || "";
       let protocolLinked = false;
-      if (walletAddress && privy.authenticated && j.reviewId) {
+      if ((ownerId || walletAddress) && privy.authenticated && j.reviewId) {
         try {
-          const accessToken = (await privy.getAccessToken?.()) || "";
+          const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
+          const accessToken = (await getAccessToken()) || "";
           const posted = await postReviewRequestComment({
             requestId,
             walletAddress,
             body,
             accessToken,
+            ownerId,
+            getAccessToken,
             signMessage: async (message, addr) => {
               if (solWallet && solWallet.address === addr && typeof solWallet.signMessage === "function") {
                 const bytes = await solWallet.signMessage(new TextEncoder().encode(message));

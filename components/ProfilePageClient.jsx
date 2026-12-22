@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/SiteHeader";
 import { DirectMessagesPanel } from "@/components/DirectMessagesPanel";
+import { clearWebDelegatedSession } from "@/lib/commentProtocol/webSessionKey";
 
 function formatProfileHandle(userId) {
   const id = String(userId || "").trim();
@@ -30,6 +31,7 @@ export function ProfilePageClient() {
   async function handleSignOut() {
     setSigningOut(true);
     try {
+      clearWebDelegatedSession();
       await fetch("/api/auth/session", { method: "DELETE", credentials: "include" });
       if (typeof window !== "undefined") {
         window.location.href = "/";

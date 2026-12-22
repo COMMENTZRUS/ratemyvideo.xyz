@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { getRmvAppId } from "@/lib/commentProtocol/constants";
+import { getRmvAppId, safeArweaveUrl } from "@/lib/commentProtocol/constants";
+import { verifyProtocolTreeLocally } from "@/lib/commentProtocol/lightVerifier";
 import { computeTargetHash } from "@/lib/commentProtocol/target";
+import { ForceIncludeWatchdogBar } from "@/components/ForceIncludeWatchdogBar";
 import {
   buildDomainEmbedSrc,
   buildEmbedScriptSnippet,
@@ -34,6 +36,10 @@ function ProtocolCommentCard({ node, depth = 0 }) {
       ? `${node.authorWallet.slice(0, 6)}…${node.authorWallet.slice(-4)}`
       : "commenter");
   const commitTx = typeof node.commitTxSignature === "string" ? node.commitTxSignature.trim() : "";
+  const arweaveUrl = safeArweaveUrl(node.arweaveTxId, node.arweaveUrl);
+  const cleanForceTx = typeof node.forceIncludeTxSig === "string" ? node.forceIncludeTxSig.trim() : "";
+  const isForceIncluded = node.source === "solana_force_include" || Boolean(cleanForceTx);
+  const localVer = node.localVerification || null;
 
   return (
     <div
@@ -42,7 +48,10 @@ function ProtocolCommentCard({ node, depth = 0 }) {
         marginBottom: 10,
         padding: "0.75rem 0.9rem",
         borderRadius: 14,
-        border: "1px solid rgba(108, 152, 178, 0.22)",
+        border:
+          localVer?.status === "tampered"
+            ? "1px solid rgba(220, 38, 38, 0.45)"
+            : "1px solid rgba(108, 152, 178, 0.22)",
         background: "rgba(255, 255, 255, 0.95)",
       }}
     >
@@ -60,6 +69,23 @@ function ProtocolCommentCard({ node, depth = 0 }) {
         <strong style={{ color: "#0e2536" }}>{author}</strong>
         {node.createdAt ? <span>· {formatShortDate(node.createdAt)}</span> : null}
         {typeof node.score === "number" ? <span>· ▲ {node.score}</span> : null}
+        {localVer?.status === "verified" ? (
+          <span
+            className="badge badge--ok"
+            title={localVer.summary}
+            style={{ fontSize: "0.72rem" }}
+          >
+            ✓ Verified locally
+          </span>
+        ) : localVer?.status === "tampered" ? (
+          <span
+            className="badge badge--warn"
+            title={localVer.summary}
+            style={{ fontSize: "0.72rem", color: "#991b1b" }}
+          >
+            ⚠ Unverified
+          </span>
+        ) : null}
         {commitTx ? (
           <a
             href={`https://solscan.io/tx/${encodeURIComponent(commitTx)}`}
@@ -68,12 +94,42 @@ function ProtocolCommentCard({ node, depth = 0 }) {
             className="badge badge--ok"
             style={{ textDecoration: "none", fontSize: "0.72rem" }}
           >
-            ✓ Solana proof
+            ✓ Solana proof ↗
           </a>
         ) : node.verifiedOnChain ? (
           <span className="badge badge--ok" style={{ fontSize: "0.72rem" }}>
             ✓ Verified on-chain
           </span>
+        ) : null}
+        {arweaveUrl ? (
+          <a
+            href={arweaveUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="badge badge--ok"
+            title="Permanent Arweave DA artifact"
+            style={{ textDecoration: "none", fontSize: "0.72rem" }}
+          >
+            ✓ Arweave ↗
+          </a>
+        ) : null}
+        {isForceIncluded ? (
+          cleanForceTx ? (
+            <a
+              href={`https://solscan.io/tx/${encodeURIComponent(cleanForceTx)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="badge badge--warn"
+              title="Force-included directly via Solana L1 SPL Memo"
+              style={{ textDecoration: "none", fontSize: "0.72rem" }}
+            >
+              ⚡ L1 Force-Included ↗
+            </a>
+          ) : (
+            <span className="badge badge--warn" style={{ fontSize: "0.72rem" }}>
+              ⚡ L1 Force-Included
+            </span>
+          )
         ) : null}
       </div>
       <div
@@ -182,8 +238,10 @@ export function CommentProtocolEmbed({
           return;
         }
         const data = await res.json().catch(() => ({}));
+        const rawList = Array.isArray(data.comments) ? data.comments : [];
+        const verifiedList = await verifyProtocolTreeLocally(rawList);
         if (!cancelled) {
-          setComments(Array.isArray(data.comments) ? data.comments : []);
+          setComments(verifiedList);
           setThreadState("ready");
         }
       } catch {
@@ -428,6 +486,14 @@ export function CommentProtocolEmbed({
               Synced with Comment Protocol v1
             </span>
           </div>
+
+          <ForceIncludeWatchdogBar
+            targetUrl={targetUrl}
+            loadedComments={comments}
+            threadLoaded={threadState === "ready"}
+            filterIsAll
+            onIngested={() => setReloadNonce((n) => n + 1)}
+          />
 
           {threadState === "loading" ? (
             <p className="muted" style={{ margin: "0.5rem 0", fontSize: "0.86rem" }}>

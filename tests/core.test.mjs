@@ -38,7 +38,28 @@ import {
   isTrustedEmbedMessageOrigin,
   resolveCommentProtocolEmbedOrigin,
 } from "../lib/commentProtocol/embed.js";
-import { flattenProtocolRoots } from "../lib/commentProtocol/constants.js";
+import {
+  flattenProtocolRoots,
+  getCommentProtocolServerOrigin,
+  isContentAddressedCommentId,
+  safeArweaveUrl,
+} from "../lib/commentProtocol/constants.js";
+import {
+  buildSignatureMessageAsync,
+  buildUnsignedComment,
+} from "../lib/commentProtocol/canonical-comment.js";
+import {
+  VOTE_SCHEMA,
+  VOTE_SIGNATURE_DOMAIN,
+  signWebSessionMessage,
+  signWebVotePayload,
+} from "../lib/commentProtocol/webSessionKey.js";
+import {
+  verifyCommentLocally,
+  verifyEd25519Message,
+  verifyMerkleProofLocally,
+} from "../lib/commentProtocol/lightVerifier.js";
+import { Keypair } from "@solana/web3.js";
 import { resolvePanoramaAssetUrl } from "../lib/panoramaMarket.js";
 import {
   canonicalYouTubeWatchUrl,
@@ -997,5 +1018,152 @@ describe("Comment pool upvotes", () => {
     const afterSummary = await getReviewVotesSummary([reviewId], "usr_voter_a");
     assert.equal(afterSummary.counts.get(reviewId), 1);
     assert.equal(afterSummary.viewerVoted.has(reviewId), false);
+  });
+});
+
+describe("Comment Protocol 3-phase ZK rollup parity", () => {
+  it("defaults server origin to canonical https://www.commentprotocol.com and validates Arweave URLs", () => {
+    const prevApi = process.env.COMMENT_PROTOCOL_API_URL;
+    const prevPub = process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL;
+    try {
+      delete process.env.COMMENT_PROTOCOL_API_URL;
+      delete process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL;
+      assert.equal(getCommentProtocolServerOrigin(), "https://www.commentprotocol.com");
+
+      const txId = "a".repeat(43);
+      assert.equal(safeArweaveUrl(txId, null), `https://arweave.net/${txId}`);
+      assert.equal(safeArweaveUrl("bad", "https://evil.example/tx"), null);
+      assert.equal(safeArweaveUrl("bad", "javascript:alert(1)"), null);
+      assert.equal(isContentAddressedCommentId("f".repeat(64)), true);
+      assert.equal(isContentAddressedCommentId("cmm_legacy_123"), false);
+    } finally {
+      if (prevApi === undefined) delete process.env.COMMENT_PROTOCOL_API_URL;
+      else process.env.COMMENT_PROTOCOL_API_URL = prevApi;
+      if (prevPub === undefined) delete process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL;
+      else process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL = prevPub;
+    }
+  });
+
+  it("signs canonical COMMENT_PROTOCOL_VOTE_V1 delegated votes and verifies Ed25519 + RFC-6962 Merkle proofs locally", async () => {
+    const kp = Keypair.generate();
+    const secretKeyBase64 = Buffer.from(kp.secretKey).toString("base64");
+    const session = {
+      ownerId: "did:privy:test_owner",
+      sessionToken: "sess_tok_1",
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      pubkey: kp.publicKey.toBase58(),
+      secretKeyBase64,
+    };
+
+    // 1. Option 3 ZK-verifiable vote signing matches exact canonical payload
+    const commentId = "b".repeat(64);
+    const cidHash = "c".repeat(64);
+    const signedVote = await signWebVotePayload({
+      session,
+      commentId,
+      commentCidHash: cidHash,
+      value: 1,
+      client: "ratemyvideo-web",
+    });
+    assert.equal(signedVote.schema, VOTE_SCHEMA);
+    assert.equal(signedVote.voter, session.pubkey);
+    assert.equal(signedVote.client, "ratemyvideo-web");
+
+    const expectedVoteMessage = [
+      VOTE_SIGNATURE_DOMAIN,
+      VOTE_SCHEMA,
+      session.pubkey,
+      commentId,
+      cidHash,
+      "1",
+      signedVote.created_at,
+      signedVote.nonce,
+      "ratemyvideo-web",
+    ].join("\n");
+    assert.equal(
+      await verifyEd25519Message(session.pubkey, signedVote.signature, expectedVoteMessage),
+      true,
+    );
+
+    // 2. Build & verify a real 2-leaf RFC-6962 Merkle tree (0x01 || leaf0 || leaf1)
+    const leaf0Hex = "11".repeat(32);
+    const leaf1Hex = "22".repeat(32);
+    const combined = new Uint8Array(1 + 32 + 32);
+    combined[0] = 0x01;
+    combined.set(Buffer.from(leaf0Hex, "hex"), 1);
+    combined.set(Buffer.from(leaf1Hex, "hex"), 33);
+    const rootDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", combined));
+    const rootHex = Buffer.from(rootDigest).toString("hex");
+
+    assert.equal(await verifyMerkleProofLocally(leaf0Hex, 0, [leaf1Hex], rootHex), true);
+    assert.equal(await verifyMerkleProofLocally(leaf1Hex, 1, [leaf0Hex], rootHex), true);
+    assert.equal(await verifyMerkleProofLocally(leaf0Hex, 1, [leaf1Hex], rootHex), false);
+
+    // 3. Full local comment verification (Ed25519 + RFC-6962 Merkle + Arweave DA)
+    const unsigned = await buildUnsignedComment({
+      author: session.pubkey,
+      target: { type: "url", id: "https://ratemyvideo.xyz/videos/vid_test123" },
+      body: "Strong 3-second hook; tighten the transition at 0:12.",
+      client: "ratemyvideo-web",
+    });
+    const commentMsg = await buildSignatureMessageAsync(unsigned);
+    const commentSig = await signWebSessionMessage(session, commentMsg);
+
+    const arweaveTxId = "Z".repeat(43);
+    const verified = await verifyCommentLocally({
+      id: "d".repeat(64),
+      body: unsigned.body,
+      authorWallet: session.pubkey,
+      parentId: null,
+      targetHash: unsigned.target_hash,
+      signature: commentSig,
+      nonce: unsigned.nonce,
+      client: unsigned.client,
+      signedCreatedAt: unsigned.created_at,
+      createdAt: unsigned.created_at,
+      merkleRoot: rootHex,
+      leafHash: leaf0Hex,
+      leafIndex: 0,
+      merkleProof: [leaf1Hex],
+      arweaveTxId,
+      source: "api",
+    });
+    assert.equal(verified.status, "verified");
+    assert.equal(verified.sigValid, true);
+    assert.equal(verified.merkleValid, true);
+    assert.equal(verified.contentAddressed, true);
+    assert.ok(verified.summary.includes("Permanent Arweave DA"));
+
+    // Tampered body must be caught immediately by local light-client verification
+    const tampered = await verifyCommentLocally({
+      id: "d".repeat(64),
+      body: "TAMPERED BODY",
+      authorWallet: session.pubkey,
+      parentId: null,
+      targetHash: unsigned.target_hash,
+      signature: commentSig,
+      nonce: unsigned.nonce,
+      client: unsigned.client,
+      signedCreatedAt: unsigned.created_at,
+      createdAt: unsigned.created_at,
+      merkleRoot: rootHex,
+      leafHash: leaf0Hex,
+      leafIndex: 0,
+      merkleProof: [leaf1Hex],
+    });
+    assert.equal(tampered.status, "tampered");
+    assert.equal(tampered.sigValid, false);
+  });
+
+  it("extracts arweaveTxId and forceIncludeTxSig in reviewAttestation proof extraction", () => {
+    const ext = extractProofCommitment({
+      commitTxSignature: "5SolCommitSig",
+      arweaveTxId: "X".repeat(43),
+      forceIncludeTxSig: "5ForceIncludeSig",
+      cid: "bafy123",
+    });
+    assert.equal(ext.solanaTx, "5SolCommitSig");
+    assert.equal(ext.arweaveTxId, "X".repeat(43));
+    assert.equal(ext.forceIncludeTxSig, "5ForceIncludeSig");
   });
 });
