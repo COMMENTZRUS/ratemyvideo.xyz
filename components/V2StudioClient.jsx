@@ -425,10 +425,8 @@ function V2StudioInner({
         activeView={auth.view}
         onSelectView={auth.setView}
         discoverCount={auth.discoverVideos.length}
-        myCount={auth.myVideos.length}
         sessionUser={auth.sessionUser}
         onSignIn={auth.handleSignIn}
-        onSignOut={auth.handleSignOut}
         syncingAuth={auth.syncingAuth}
       />
 

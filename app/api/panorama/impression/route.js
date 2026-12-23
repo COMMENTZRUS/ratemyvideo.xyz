@@ -29,10 +29,15 @@ function stableStringify(value) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
 }
 
-function signImpressionServerSide(canonical) {
-  const secret = String(
-    process.env.PANORAMA_PUBLISHER_SECRET || process.env.PANORAMA_API_KEY || "",
-  ).trim();
+function getImpressionSigningSecret() {
+  const publisherSecret = String(process.env.PANORAMA_PUBLISHER_SECRET || "").trim();
+  if (process.env.NODE_ENV === "production") {
+    return publisherSecret;
+  }
+  return publisherSecret || String(process.env.PANORAMA_API_KEY || "").trim();
+}
+
+function signImpressionServerSide(canonical, secret) {
   if (secret) {
     const h = crypto.createHmac("sha256", secret).update(canonical, "utf8").digest("hex");
     return `0x${(h + h).slice(0, 128)}`;
@@ -72,20 +77,32 @@ export async function POST(req) {
     return NextResponse.json({ ok: false, skipped: true, reason: "Panorama API not configured" });
   }
 
+  const signingSecret = getImpressionSigningSecret();
+  if (process.env.NODE_ENV === "production" && !signingSecret) {
+    return NextResponse.json(
+      { ok: false, error: "Panorama impression signing secret is not configured" },
+      { status: 503 },
+    );
+  }
+
   const correlationId = args.correlationId || args.decisionId || crypto.randomUUID();
   const eventId = `evt_rmv_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const surface = args.adType === "video" ? "video" : "display";
 
+  // Pin publisherId and placementId server-side so unauthenticated callers cannot sign arbitrary IDs
+  const pinnedPublisherId = getPanoramaCreatorId();
+  const pinnedPlacementId = getPanoramaPlacementId();
+
   const payload = {
     eventId,
-    placementId: args.placementId || getPanoramaPlacementId(),
+    placementId: pinnedPlacementId,
     campaignId: args.campaignId || "",
     creativeId: args.creativeId,
     decisionId: args.decisionId || correlationId,
     schemaVersion: PANORAMA_INGEST_SCHEMA_VERSION,
     adType: args.adType,
     correlationId,
-    publisherId: args.publisherId || getPanoramaCreatorId(),
+    publisherId: pinnedPublisherId,
     surface,
     ctx: {
       source: "ratemyvideo",
@@ -95,7 +112,7 @@ export async function POST(req) {
   };
 
   const canonical = stableStringify(payload);
-  const signature = signImpressionServerSide(canonical);
+  const signature = signImpressionServerSide(canonical, signingSecret);
   const apiKey = String(process.env.PANORAMA_API_KEY || "").trim();
 
   try {

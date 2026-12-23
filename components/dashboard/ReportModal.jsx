@@ -1,10 +1,48 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export function ReportModal({ reportTarget, onClose, flash }) {
   const [reportReason, setReportReason] = useState("");
   const [submittingReport, setSubmittingReport] = useState(false);
+  const textareaRef = useRef(null);
+  const previousFocusRef = useRef(null);
+  const isOpen = Boolean(reportTarget);
+
+  const handleClose = useCallback(() => {
+    if (submittingReport) return;
+    setReportReason("");
+    onClose?.();
+  }, [submittingReport, onClose]);
+
+  useEffect(() => {
+    if (!isOpen || typeof document === "undefined") return undefined;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const raf = window.requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && typeof prev.focus === "function" && prev.isConnected) {
+        prev.focus();
+      }
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === "undefined") return undefined;
+    function onKey(e) {
+      if (e.key === "Escape" && !submittingReport) {
+        e.preventDefault();
+        handleClose();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, submittingReport, handleClose]);
 
   if (!reportTarget) return null;
 
@@ -44,6 +82,9 @@ export function ReportModal({ reportTarget, onClose, flash }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="report-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
     >
       <div className="modal-card">
         <h2 id="report-modal-title">Report content</h2>
@@ -52,6 +93,7 @@ export function ReportModal({ reportTarget, onClose, flash }) {
           <div className="field">
             <label htmlFor="report-reason">Reason</label>
             <textarea
+              ref={textareaRef}
               id="report-reason"
               rows={3}
               value={reportReason}
@@ -66,10 +108,8 @@ export function ReportModal({ reportTarget, onClose, flash }) {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => {
-                setReportReason("");
-                onClose();
-              }}
+              disabled={submittingReport}
+              onClick={handleClose}
             >
               Cancel
             </button>

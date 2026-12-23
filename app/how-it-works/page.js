@@ -3,7 +3,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import styles from "./about.module.css";
 
 export const metadata = {
-  title: "How it Works — RateMyVideo",
+  title: "How it Works",
   description:
     "An illustrated, plain-English guide to how digital dollars (USDC) flow from a creator's video bounty into reviewers' wallets on Solana, Base, and Ethereum.",
 };

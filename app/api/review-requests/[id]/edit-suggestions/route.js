@@ -1,15 +1,20 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
+import { rateLimitKey } from "@/lib/api/helpers";
 import { listReviewsForRequest, getReviewRequestById } from "@/lib/db/repositories";
 import { buildEditSuggestions } from "@/lib/rmv/editSuggestions";
 
 export async function GET(req, context) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_ed_get:${ip}`, 120, 60_000)) {
+  const session = await getSession();
+  const allowed = await checkRateLimitAsync(
+    rateLimitKey(req, "rmv_ed_get", session?.userId || ""),
+    120,
+    60_000,
+  );
+  if (!allowed) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
-  const session = await getSession();
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

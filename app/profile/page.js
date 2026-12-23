@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { ProfilePageClient } from "@/components/ProfilePageClient";
 
 export const metadata = {
-  title: "Profile & Direct Messages — RateMyVideo",
+  title: "Profile & Direct Messages",
   description:
     "Manage your RateMyVideo profile, direct messages, and private one-time video invites.",
 };

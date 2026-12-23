@@ -1,11 +1,60 @@
 import { NextResponse } from "next/server";
-import { hasDatabase } from "@/lib/db/client";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { hasDatabase, sql } from "@/lib/db/client";
+import { getSession } from "@/lib/auth/session";
+import { isRmvAdmin } from "@/lib/auth/rmvAdmin";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
 
+const DB_HEALTH_TIMEOUT_MS = 3_000;
+
+async function checkDatabaseHealth() {
+  if (!hasDatabase()) {
+    return { ok: true, status: "memory" };
+  }
+  let timer;
+  try {
+    await Promise.race([
+      sql("select 1 as ok"),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("db_health_timeout")), DB_HEALTH_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+    return { ok: true, status: "connected" };
+  } catch {
+    return { ok: false, status: "error" };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function GET(req) {
-  if (!checkRateLimit(rateLimitKey(req, "rmv_health"), 120, 60_000)) {
+  const allowed = await checkRateLimitAsync(rateLimitKey(req, "rmv_health"), 120, 60_000);
+  if (!allowed) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
+  const dbCheck = await checkDatabaseHealth();
+  const status = dbCheck.ok ? 200 : 503;
+
+  let isAdmin = false;
+  try {
+    const session = await getSession();
+    isAdmin = Boolean(session?.privyUserId && isRmvAdmin(session.privyUserId));
+  } catch {
+    isAdmin = false;
+  }
+
+  const basePayload = {
+    ok: dbCheck.ok,
+    database: dbCheck.status,
+    stack: "nextjs",
+    service: "ratemyvideo-xyz",
+    timestamp: new Date().toISOString(),
+  };
+
+  if (!isAdmin) {
+    return NextResponse.json(basePayload, { status });
   }
 
   const warnings = [];
@@ -21,13 +70,13 @@ export async function GET(req) {
     warnings.push("Session signing key is missing or too short for production.");
   }
 
-  return NextResponse.json({
-    ok: true,
-    stack: "nextjs",
-    service: "ratemyvideo-xyz",
-    hasDatabase: hasDatabase(),
-    warningsCount: warnings.length,
-    warnings,
-    timestamp: new Date().toISOString(),
-  });
+  return NextResponse.json(
+    {
+      ...basePayload,
+      hasDatabase: hasDatabase(),
+      warningsCount: warnings.length,
+      warnings,
+    },
+    { status },
+  );
 }

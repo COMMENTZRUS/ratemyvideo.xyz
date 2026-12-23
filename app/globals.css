@@ -61,54 +61,6 @@ pre {
   margin-bottom: 1rem;
 }
 
-.nav-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.65rem 1rem;
-  margin-bottom: 1.15rem;
-  padding: 0.6rem 1rem;
-  border-radius: 1rem;
-  border: 1px solid rgba(102, 146, 172, 0.28);
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(10px);
-}
-
-.nav-brand {
-  text-decoration: none;
-  font-size: 0.92rem;
-  font-weight: 700;
-  color: #1c3442;
-  letter-spacing: -0.02em;
-}
-
-.nav-links {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.75rem;
-}
-
-.nav-top a.nav-link {
-  text-decoration: none;
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: #365668;
-  padding: 0.25rem 0.55rem;
-  border-radius: 999px;
-}
-
-.nav-top a.nav-link:hover {
-  background: rgba(180, 224, 250, 0.45);
-  color: #17303e;
-}
-
-.nav-top a.nav-link--active {
-  background: rgba(160, 215, 248, 0.55);
-  color: #132c3a;
-}
-
 .eyebrow {
   margin: 0 0 0.55rem;
   text-transform: lowercase;
@@ -162,19 +114,6 @@ h3 {
   gap: 0.6rem;
   flex-wrap: wrap;
   align-items: center;
-}
-
-.home-privy-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  flex-wrap: wrap;
-}
-
-.auth-status {
-  margin-top: 0.5rem;
-  font-size: 0.86rem;
-  color: #3c5b6c;
 }
 
 .btn {

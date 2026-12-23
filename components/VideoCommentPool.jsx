@@ -617,6 +617,7 @@ function VideoCommentPoolInner({
               ) : (
                 <form onSubmit={handlePostComment}>
                   <textarea
+                    aria-label="Write your video feedback comment"
                     className={styles.composerTextarea}
                     value={body}
                     onChange={(e) => setBody(e.target.value)}
@@ -634,6 +635,8 @@ function VideoCommentPoolInner({
                               <button
                                 key={n}
                                 type="button"
+                                aria-pressed={scores[dim] === n}
+                                aria-label={`Rate ${dim} ${n} out of 5`}
                                 className={`${styles.scoreChip} ${scores[dim] === n ? styles.scoreChipActive : ""}`}
                                 onClick={() => setScores((prev) => ({ ...prev, [dim]: n }))}
                               >
@@ -650,6 +653,7 @@ function VideoCommentPoolInner({
                             <button
                               key={opt}
                               type="button"
+                              aria-pressed={keepWatching === opt}
                               className={`${styles.keepBtn} ${keepWatching === opt ? styles.keepBtnActive : ""}`}
                               onClick={() => setKeepWatching(opt)}
                             >
@@ -665,6 +669,7 @@ function VideoCommentPoolInner({
                     <button
                       type="button"
                       className={styles.ratingsToggle}
+                      aria-expanded={showRatings}
                       onClick={() => setShowRatings((v) => !v)}
                     >
                       {showRatings ? "Hide 1–5 ratings" : "+ Add 1–5 ratings (boosts AI rank)"}
@@ -684,6 +689,7 @@ function VideoCommentPoolInner({
                   <span className={styles.sortLabel}>Sort:</span>
                   <button
                     type="button"
+                    aria-pressed={sortMode === "rank"}
                     className={`${styles.sortPill} ${sortMode === "rank" ? styles.sortPillActive : ""}`}
                     onClick={() => setSortMode("rank")}
                   >
@@ -691,6 +697,7 @@ function VideoCommentPoolInner({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={sortMode === "upvotes"}
                     className={`${styles.sortPill} ${sortMode === "upvotes" ? styles.sortPillActive : ""}`}
                     onClick={() => setSortMode("upvotes")}
                   >
@@ -698,6 +705,7 @@ function VideoCommentPoolInner({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={sortMode === "newest"}
                     className={`${styles.sortPill} ${sortMode === "newest" ? styles.sortPillActive : ""}`}
                     onClick={() => setSortMode("newest")}
                   >

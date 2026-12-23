@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import styles from "./WalletPickerModal.module.css";
 
 function shortAddr(addr) {
@@ -37,10 +37,33 @@ export function WalletPickerModal({
   privyEvmAddress = "",
   busy = false,
 }) {
+  const closeBtnRef = useRef(null);
+  const previousFocusRef = useRef(null);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return undefined;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const raf = window.requestAnimationFrame(() => {
+      closeBtnRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && typeof prev.focus === "function" && prev.isConnected) {
+        prev.focus();
+      }
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open || typeof window === "undefined") return undefined;
     function onKey(e) {
-      if (e.key === "Escape" && !busy) onClose?.();
+      if (e.key === "Escape" && !busy) {
+        e.preventDefault();
+        onClose?.();
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -96,6 +119,7 @@ export function WalletPickerModal({
             </p>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             className={styles.closeBtn}
             onClick={() => onClose?.()}
@@ -268,7 +292,11 @@ export function WalletPickerModal({
         </div>
 
         <p className={styles.footerNote}>
-          No KYC required · Funds lock directly into RateMyVideo&apos;s escrow vault (96.5% to top commenters, 3.5% flat fee).
+          No KYC required · Funds deposit into RateMyVideo&apos;s{" "}
+          {chainFamily === "solana"
+            ? "Solana USDC escrow treasury (96.5% net to top commenters, 3.5% platform fee)"
+            : `${railLabel} escrow treasury (96.5% net to top commenters, 3.5% platform fee)`}
+          .
         </p>
       </div>
     </div>

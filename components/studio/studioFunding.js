@@ -10,7 +10,7 @@ import {
   encodeErc20TransferCall,
   formatMicroUsdc,
   waitForSolanaTxConfirmed,
-} from "@/lib/usdc/escrow";
+} from "@/lib/usdc/escrowClient";
 import { sendPrivySolanaTransaction } from "@/lib/solana/privySolana";
 import { canonicalYouTubeWatchUrl } from "@/lib/videoSource";
 import { detectSolanaProvider } from "@/components/WalletPickerModal";
@@ -439,6 +439,7 @@ export async function fundStudioBountyOnChain({
 
     const fromPk = new PublicKey(fromWallet);
     const mintPk = new PublicKey(mint);
+    const destAta = deriveAssociatedTokenAddress(treasury, mint);
     const walletTitle =
       walletChoice?.walletKind === "phantom"
         ? "Phantom"
@@ -449,10 +450,18 @@ export async function fundStudioBountyOnChain({
             : "your wallet";
 
     setBusyStage(`Checking USDC balance in ${walletTitle}…`);
-    const solBalance = await conn.getBalance(fromPk, "confirmed");
-    if (solBalance < 15_000) {
+    const [solBalance, destAtaInfo] = await Promise.all([
+      conn.getBalance(fromPk, "confirmed"),
+      conn.getAccountInfo(destAta, "confirmed").catch(() => null),
+    ]);
+    const needsAtaRent = !destAtaInfo;
+    const minFeeLamports = needsAtaRent ? 2_100_000 : 15_000;
+    if (solBalance < minFeeLamports) {
+      const feeDesc = needsAtaRent
+        ? "network fees + first-time USDC account rent (~0.0021 SOL)"
+        : "network fees";
       throw new Error(
-        `Insufficient SOL for network fees in ${walletTitle} on ${esc.solanaUsdc.network || "Solana"} — add a tiny amount of SOL (0.005 SOL) to cover transaction gas.`,
+        `Insufficient SOL for ${feeDesc} in ${walletTitle} on ${esc.solanaUsdc.network || "Solana"} — add a tiny amount of SOL (0.005 SOL) to cover transaction gas.`,
       );
     }
 
@@ -476,7 +485,6 @@ export async function fundStudioBountyOnChain({
       );
     }
 
-    const destAta = deriveAssociatedTokenAddress(treasury, mint);
     const tx = new Transaction();
     tx.add(
       createAssociatedTokenAccountIdempotentInstruction({

@@ -23,7 +23,7 @@ import {
   encodeErc20TransferCall,
   formatMicroUsdc,
   waitForSolanaTxConfirmed,
-} from "@/lib/usdc/escrow";
+} from "@/lib/usdc/escrowClient";
 
 const IS_MAINNET_ENV = ["mainnet", "mainnet-beta"].includes(
   String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").trim().toLowerCase(),
@@ -217,17 +217,25 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
       const treasuryPubkey = new PublicKey(solCfg.treasuryAddress);
       const mintPubkey = new PublicKey(solCfg.usdcMint);
       const requiredMicroUsdc = centsToMicroUsdc(escrow.amountCents);
+      const destAta = deriveAssociatedTokenAddress(treasuryPubkey, mintPubkey);
 
-      // 1. Pre-check SOL balance for tx fee (+ potential ATA creation rent)
-      const solBalance = await conn.getBalance(fromPubkey, "confirmed");
-      const minFeeLamports = 15_000;
+      // 1. Pre-check SOL balance for tx fee (+ ATA creation rent if treasury ATA doesn't exist yet)
+      const [solBalance, destAtaInfo] = await Promise.all([
+        conn.getBalance(fromPubkey, "confirmed"),
+        conn.getAccountInfo(destAta, "confirmed").catch(() => null),
+      ]);
+      const needsAtaRent = !destAtaInfo;
+      const minFeeLamports = needsAtaRent ? 2_100_000 : 15_000;
       if (solBalance < minFeeLamports) {
+        const feeDesc = needsAtaRent
+          ? "transaction fees + first-time USDC account rent (~0.0021 SOL)"
+          : "transaction fees";
         const hint =
           solCfg.network === "devnet"
             ? " Request devnet SOL from https://faucet.solana.com for network fees."
             : " Add a tiny amount of SOL for network fees.";
         throw new Error(
-          `Insufficient SOL for transaction fees on ${solCfg.network} (wallet has ${formatSol(solBalance)}).${hint}`,
+          `Insufficient SOL for ${feeDesc} on ${solCfg.network} (wallet has ${formatSol(solBalance)}, need at least ${formatSol(minFeeLamports)}).${hint}`,
         );
       }
 
@@ -252,7 +260,6 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
         );
       }
 
-      const destAta = deriveAssociatedTokenAddress(treasuryPubkey, mintPubkey);
       const { blockhash } = await conn.getLatestBlockhash("confirmed");
 
       const tx = new Transaction({
