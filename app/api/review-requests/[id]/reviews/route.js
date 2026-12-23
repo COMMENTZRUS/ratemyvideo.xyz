@@ -1,14 +1,20 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
+import { isRmvAdmin } from "@/lib/auth/rmvAdmin";
 import {
   submitReview,
   listReviewsForRequest,
   linkReviewProtocolComment,
+  getReviewRequestById,
+  getVideoById,
+  checkVideoAccess,
   SCORE_DIMS,
 } from "@/lib/db/repositories";
 import { insertFeedbackProof, dispatchReviewCompletedForRequest } from "@/lib/db/platformRepositories";
 import { buildFeedbackProofPayload, hashFeedbackProof } from "@/lib/rmv/proof";
+import { privateUnlockCookieName } from "@/lib/rmv/accessCodes.js";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 
@@ -61,6 +67,27 @@ export async function POST(req, context) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const { id } = await context.params;
+  const requestRow = await getReviewRequestById(id);
+  if (requestRow) {
+    const video = await getVideoById(requestRow.video_id || requestRow.videoId);
+    if (video) {
+      const jar = await cookies();
+      const unlockCookieValue = jar.get(privateUnlockCookieName(video.id))?.value || "";
+      const access = await checkVideoAccess({
+        video,
+        userId: session.userId,
+        isAdmin: isRmvAdmin(session.privyUserId),
+        unlockCookieValue,
+      });
+      if (!access.allowed) {
+        return NextResponse.json(
+          { error: access.reason || "This private video requires an access code to review." },
+          { status: 403 },
+        );
+      }
+    }
+  }
+
   const bodyParsed = await parseJsonBody(req, postSchema);
   if (!bodyParsed.ok) return bodyParsed.response;
   const parsed = bodyParsed.data;

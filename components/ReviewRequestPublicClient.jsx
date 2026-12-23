@@ -240,7 +240,9 @@ export function ReviewRequestPublicClient({ requestId }) {
         isOwner={Boolean(data.isOwner)}
         bounty={data.bounty}
         initialReviews={Array.isArray(data.reviews) ? data.reviews : []}
-        onSeekSeconds={(sec) => setSeekSec(sec)}
+        onSeekSeconds={(sec) =>
+          setSeekSec((prev) => ({ seconds: Number(sec) || 0, nonce: (prev?.nonce || 0) + 1 }))
+        }
         onPoolChanged={() => void load()}
       />
     </div>

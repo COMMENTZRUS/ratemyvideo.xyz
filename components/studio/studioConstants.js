@@ -6,10 +6,11 @@ export const AMOUNT_PRESETS = [
   { label: "$100", value: 100 },
 ];
 
-export const DEFAULT_SOLANA_NETWORK =
-  String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").toLowerCase() === "mainnet-beta"
-    ? "mainnet-beta"
-    : "devnet";
+export const DEFAULT_SOLANA_NETWORK = ["mainnet", "mainnet-beta"].includes(
+  String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").trim().toLowerCase(),
+)
+  ? "mainnet-beta"
+  : "devnet";
 
 export const RAIL_OPTIONS = [
   { id: "solana", label: "Solana USDC", chainFamily: "solana", solanaNetwork: DEFAULT_SOLANA_NETWORK },

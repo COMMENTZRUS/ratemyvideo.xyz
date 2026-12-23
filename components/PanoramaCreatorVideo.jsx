@@ -40,6 +40,19 @@ function buildFallbackManifest({ fallbackBlobUrl, title, reviewMode, hookSeconds
   };
 }
 
+function parseSeekRequest(seekToSeconds) {
+  if (seekToSeconds == null) return null;
+  if (typeof seekToSeconds === "object") {
+    const sec = Number(seekToSeconds.seconds);
+    if (!Number.isFinite(sec) || sec < 0) return null;
+    const nonce = seekToSeconds.nonce ?? "";
+    return { seconds: sec, key: `${sec}:${nonce}` };
+  }
+  const sec = Number(seekToSeconds);
+  if (!Number.isFinite(sec) || sec < 0) return null;
+  return { seconds: sec, key: `${sec}` };
+}
+
 function YouTubePlayerFrame({
   videoId,
   title = "",
@@ -50,10 +63,11 @@ function YouTubePlayerFrame({
 }) {
   const isHookMode = reviewMode === "hook";
   const hookLimit = Math.min(120, Math.max(3, Number(hookSeconds) || 10));
+  const parsedSeek = parseSeekRequest(seekToSeconds);
   const embedSrc = youtubeEmbedUrl(videoId, {
     reviewMode,
     hookSeconds: hookLimit,
-    startSeconds: seekToSeconds,
+    startSeconds: parsedSeek ? parsedSeek.seconds : null,
   });
   const watchHref = canonicalYouTubeWatchUrl(videoId);
 
@@ -95,7 +109,7 @@ function YouTubePlayerFrame({
       </div>
       <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#000" }}>
         <iframe
-          key={`${videoId}-${seekToSeconds ?? "init"}-${reviewMode}-${hookLimit}`}
+          key={`${videoId}-${parsedSeek ? parsedSeek.key : "init"}-${reviewMode}-${hookLimit}`}
           src={embedSrc}
           title={title || "YouTube video"}
           style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
@@ -154,6 +168,7 @@ function PanoramaCreatorVideoInner({
   const fired = useRef(new Set());
   const playedSlotIds = useRef(new Set());
   const contentResumeAt = useRef(0);
+  const lastSeekKeyRef = useRef(null);
   const correlationId = useMemo(
     () => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `corr_${Date.now()}`),
     [],
@@ -207,6 +222,7 @@ function PanoramaCreatorVideoInner({
     fired.current.clear();
     playedSlotIds.current.clear();
     contentResumeAt.current = 0;
+    lastSeekKeyRef.current = null;
     setError(null);
     setActiveSlot(null);
     setHookEnded(false);
@@ -357,15 +373,22 @@ function PanoramaCreatorVideoInner({
     }
   }, [phase, manifest, onTimeChange, isHookMode, hookLimit, slotsByType.midroll, adPolicy.defaultMidrollAtPercent, startAd]);
 
+  const parsedSeek = useMemo(() => parseSeekRequest(seekToSeconds), [seekToSeconds]);
+
   useEffect(() => {
-    if (seekToSeconds == null || phase === "ad") return;
+    if (!parsedSeek || phase === "ad" || phase === "loading" || phase === "error") return;
+    if (lastSeekKeyRef.current === parsedSeek.key) return;
     const v = videoRef.current;
     if (!v) return;
-    const sec = Math.max(0, Number(seekToSeconds) || 0);
-    if (phase === "done") setPhase("content");
+    lastSeekKeyRef.current = parsedSeek.key;
+    const sec = Math.max(0, parsedSeek.seconds);
+    if (phase === "done") {
+      setHookEnded(false);
+      setPhase("content");
+    }
     v.currentTime = isHookMode ? Math.min(sec, hookLimit) : sec;
     void v.play().catch(() => undefined);
-  }, [seekToSeconds, phase, isHookMode, hookLimit]);
+  }, [parsedSeek, phase, isHookMode, hookLimit]);
 
   const onVideoEnded = useCallback(() => {
     if (phase === "ad") {

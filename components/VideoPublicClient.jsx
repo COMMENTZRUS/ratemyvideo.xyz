@@ -46,12 +46,39 @@ export function VideoPublicClient({ videoId }) {
 
   const canonicalShareUrl = videoThreadTarget(videoId).id;
 
-  // Read optional ?code=RMV-... query param once on mount for one-click unlock links
+  // Read optional #code=RMV-... fragment (preferred) or ?code= query param once on mount
+  // and immediately scrub it from the URL bar so one-time codes never linger in history/Referer.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const prefill = params.get("code") || "";
-    if (prefill) setCodeInput(prefill);
+    let prefill = "";
+    let shouldScrub = false;
+    const url = new URL(window.location.href);
+
+    const rawHash = url.hash ? url.hash.replace(/^#/, "") : "";
+    if (rawHash) {
+      const hashParams = new URLSearchParams(rawHash);
+      const hashCode = hashParams.get("code") || "";
+      if (hashCode) {
+        prefill = hashCode;
+        hashParams.delete("code");
+        const remainingHash = hashParams.toString();
+        url.hash = remainingHash ? `#${remainingHash}` : "";
+        shouldScrub = true;
+      }
+    }
+
+    if (url.searchParams.has("code")) {
+      if (!prefill) prefill = url.searchParams.get("code") || "";
+      url.searchParams.delete("code");
+      shouldScrub = true;
+    }
+
+    if (prefill) {
+      setCodeInput(prefill.trim().toUpperCase());
+    }
+    if (shouldScrub) {
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
   }, []);
 
   const load = useCallback(
@@ -601,7 +628,7 @@ export function VideoPublicClient({ videoId }) {
                   <strong>Newly generated one-time codes (shown once — copy to share):</strong>
                   <div style={{ display: "grid", gap: "0.45rem", marginTop: "0.55rem" }}>
                     {freshCodes.map((c) => {
-                      const directInviteUrl = `${shareUrl}?code=${encodeURIComponent(c.code)}`;
+                      const directInviteUrl = `${shareUrl}#code=${encodeURIComponent(c.code)}`;
                       return (
                         <div
                           key={c.id}
@@ -709,7 +736,9 @@ export function VideoPublicClient({ videoId }) {
         shareUrl={shareUrl}
         isOwner={Boolean(data.isOwner)}
         bounty={data.bounty}
-        onSeekSeconds={(sec) => setSeekSec(sec)}
+        onSeekSeconds={(sec) =>
+          setSeekSec((prev) => ({ seconds: Number(sec) || 0, nonce: (prev?.nonce || 0) + 1 }))
+        }
         onPoolChanged={() => void load()}
       />
     </div>

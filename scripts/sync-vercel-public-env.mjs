@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 const ENVS = ["production", "preview", "development"];
 
 const VARS = {
-  NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL: "https://commentprotocol.com",
+  NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL: "https://www.commentprotocol.com",
   NEXT_PUBLIC_RMV_COMMENT_PROTOCOL_APP_ID: "ratemyvideo",
   NEXT_PUBLIC_RMV_PUBLIC_ORIGIN: "https://ratemyvideo.xyz",
   NEXT_PUBLIC_PANORAMA_MARKET_API: "https://panorama-market-api.vercel.app",
@@ -18,7 +18,7 @@ const VARS = {
   PANORAMA_API_BASE_URL: "https://panorama-market-api.vercel.app",
   PANORAMA_CREATOR_ID: "pub_ratemyvideo",
   PANORAMA_PLACEMENT_ID: "demo-video-preroll-rmv",
-  COMMENT_PROTOCOL_API_URL: "https://commentprotocol.com",
+  COMMENT_PROTOCOL_API_URL: "https://www.commentprotocol.com",
   NEXT_PUBLIC_SOLANA_RPC_URL: "https://api.devnet.solana.com",
   NEXT_PUBLIC_SOLANA_NETWORK: "devnet",
   RMV_LAMPORTS_PER_CENT: "10000",

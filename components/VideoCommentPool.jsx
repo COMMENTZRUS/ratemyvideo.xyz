@@ -300,6 +300,7 @@ function VideoCommentPoolInner({
             const accessToken = (await getAccessToken()) || "";
             const posted = await postReviewRequestComment({
               requestId,
+              target: shareUrl ? { type: "url", id: shareUrl } : undefined,
               body: clean,
               ownerId: privy.user.id,
               getAccessToken,
@@ -364,14 +365,15 @@ function VideoCommentPoolInner({
       );
 
       // Best-effort silent 1-click ZK-verifiable Ed25519 vote mirror on Comment Protocol
+      // Only mirror upvotes — un-upvoting locally must not cast a signed -1 downvote on-protocol
       const targetRev = reviews.find((r) => r.id === reviewId);
-      if (targetRev?.protocolCommentId && privy?.authenticated && privy?.user?.id) {
+      if (j.upvoted === true && targetRev?.protocolCommentId && privy?.authenticated && privy?.user?.id) {
         void (async () => {
           try {
             const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
             const token = (await getAccessToken()) || "";
             if (!token) return;
-            await voteProtocolComment(targetRev.protocolCommentId, Boolean(j.upvoted), token, {
+            await voteProtocolComment(targetRev.protocolCommentId, true, token, {
               cid: targetRev.protocolCid || "",
               ownerId: privy.user.id,
               getAccessToken,
@@ -388,7 +390,13 @@ function VideoCommentPoolInner({
     }
   }
 
+  const isSettlementLocked =
+    bounty?.status === "settled" ||
+    bounty?.status === "settlement_partial" ||
+    bounty?.status === "settling";
+
   function moveReview(index, delta) {
+    if (isSettlementLocked) return;
     setSortMode("rank");
     setReviews((prev) => {
       const nextIndex = index + delta;
@@ -403,7 +411,7 @@ function VideoCommentPoolInner({
   }
 
   async function handleSaveRanking() {
-    if (!requestId || !reviews.length) return;
+    if (!requestId || !reviews.length || isSettlementLocked) return;
     setSavingOrder(true);
     setNotice({ type: "", text: "" });
     try {
@@ -431,7 +439,7 @@ function VideoCommentPoolInner({
   }
 
   async function handleFinishCampaign() {
-    if (!requestId || !reviews.length) return;
+    if (!requestId || !reviews.length || isSettlementLocked) return;
     setFinishing(true);
     setNotice({ type: "", text: "" });
     try {
@@ -464,7 +472,7 @@ function VideoCommentPoolInner({
     ? (Number(bounty.net_pool_cents ?? bounty.amount_cents ?? 0) / 100).toFixed(2)
     : "";
   const canReorder = Boolean(
-    isOwner && sortMode === "rank" && bounty?.status !== "settled" && reviews.length > 1,
+    isOwner && sortMode === "rank" && !isSettlementLocked && reviews.length > 1,
   );
 
   return (
@@ -551,13 +559,13 @@ function VideoCommentPoolInner({
                     arrive, reorder winners with <strong>▲ / ▼</strong> and click{" "}
                     <strong>Finish Campaign</strong> to pay out the USDC pool.
                   </p>
-                  {reviews.length > 0 && bounty?.status !== "settled" ? (
+                  {reviews.length > 0 && !isSettlementLocked ? (
                     <div className={styles.creatorActions}>
                       {orderDirty ? (
                         <button
                           type="button"
                           className={styles.secondaryBtn}
-                          disabled={savingOrder || finishing}
+                          disabled={savingOrder || finishing || isSettlementLocked}
                           onClick={handleSaveRanking}
                         >
                           {savingOrder ? "Saving…" : "Save ranking"}
@@ -566,7 +574,7 @@ function VideoCommentPoolInner({
                       <button
                         type="button"
                         className={styles.primaryBtn}
-                        disabled={finishing || savingOrder}
+                        disabled={finishing || savingOrder || isSettlementLocked}
                         onClick={handleFinishCampaign}
                       >
                         {finishing ? "Distributing…" : "Finish Campaign & Distribute Pool"}
@@ -574,9 +582,17 @@ function VideoCommentPoolInner({
                     </div>
                   ) : null}
                 </div>
-              ) : requestStatus !== "open" || bounty?.status === "settled" ? (
+              ) : requestStatus !== "open" || isSettlementLocked ? (
                 <p className={styles.promptText}>
-                  This feedback pool is closed ({bounty?.status === "settled" ? "USDC distributed" : requestStatus}).
+                  This feedback pool is closed (
+                  {bounty?.status === "settled"
+                    ? "USDC distributed"
+                    : bounty?.status === "settlement_partial"
+                      ? "settlement partially distributed"
+                      : bounty?.status === "settling"
+                        ? "settling USDC"
+                        : requestStatus}
+                  ).
                 </p>
               ) : !sessionUser ? (
                 <div className={styles.promptRow}>
@@ -784,6 +800,9 @@ function VideoCommentPoolInner({
                                 recipientHandle={r.reviewerHandle || "commenter"}
                                 videoId={videoId}
                                 reviewId={r.id}
+                                isOwn={Boolean(
+                                  sessionUser?.id && r.reviewerUserId && sessionUser.id === r.reviewerUserId,
+                                )}
                                 buttonLabel="💰 Tip"
                                 compact
                               />

@@ -262,14 +262,54 @@ export function SplitterClaimPanel({ flash }) {
     setBusy(true);
     setTxHash("");
     try {
-      const cfg = EVM_CHAIN_CONFIG[Number(evmChainId)] || EVM_CHAIN_CONFIG[84532];
+      const rawChainId = Number(evmChainId);
+      const effectiveChainId =
+        Number.isInteger(rawChainId) && EVM_CHAIN_CONFIG[rawChainId] ? rawChainId : 84532;
+      const cfg = EVM_CHAIN_CONFIG[effectiveChainId];
+      const hexChainId = `0x${effectiveChainId.toString(16)}`;
       const data = encodeWithdrawAllCall(activeWalletAddress, tokenAddress || cfg.usdcAddress);
       let provider = null;
       if (privyEvmWallet && activeWalletAddress === privyEvmWallet.address && privyEvmWallet.getEthereumProvider) {
-        await privyEvmWallet.switchChain?.(Number(evmChainId)).catch(() => {});
+        if (privyEvmWallet.switchChain) {
+          try {
+            await privyEvmWallet.switchChain(effectiveChainId);
+          } catch (switchErr) {
+            throw new Error(
+              `Please switch your wallet to ${cfg.name} (chain ${effectiveChainId}) before withdrawing USDC${switchErr?.message ? ` (${switchErr.message})` : ""}.`,
+            );
+          }
+        }
         provider = await privyEvmWallet.getEthereumProvider();
+        if (!privyEvmWallet.switchChain && provider?.request) {
+          try {
+            const currentHex = await provider.request({ method: "eth_chainId" }).catch(() => null);
+            if (!currentHex || Number.parseInt(String(currentHex), 16) !== effectiveChainId) {
+              await provider.request({
+                method: "wallet_switchEthereumChain",
+                params: [{ chainId: hexChainId }],
+              });
+            }
+          } catch (switchErr) {
+            throw new Error(
+              `Please switch your wallet to ${cfg.name} (chain ${effectiveChainId}) before withdrawing USDC${switchErr?.message ? ` (${switchErr.message})` : ""}.`,
+            );
+          }
+        }
       } else if (typeof window !== "undefined" && window.ethereum) {
         provider = window.ethereum;
+        try {
+          const currentHex = await provider.request({ method: "eth_chainId" }).catch(() => null);
+          if (!currentHex || Number.parseInt(String(currentHex), 16) !== effectiveChainId) {
+            await provider.request({
+              method: "wallet_switchEthereumChain",
+              params: [{ chainId: hexChainId }],
+            });
+          }
+        } catch (switchErr) {
+          throw new Error(
+            `Please switch your wallet to ${cfg.name} (chain ${effectiveChainId}) before withdrawing USDC${switchErr?.message ? ` (${switchErr.message})` : ""}.`,
+          );
+        }
       }
       if (!provider) {
         throw new Error("Connect an EVM wallet (Privy or browser wallet) to withdraw USDC.");

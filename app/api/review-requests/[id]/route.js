@@ -41,8 +41,11 @@ export async function DELETE(req, context) {
   }
   const { id } = await context.params;
   const deleted = await deleteReviewRequestForUser(id, session.userId);
-  if (!deleted) {
-    return NextResponse.json({ error: "Review request not found" }, { status: 404 });
+  if (!deleted?.ok) {
+    return NextResponse.json(
+      { error: deleted?.error || "Review request not found" },
+      { status: deleted?.status || 404 },
+    );
   }
   return NextResponse.json({ ok: true, id });
 }

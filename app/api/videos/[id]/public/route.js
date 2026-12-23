@@ -6,16 +6,12 @@ import { checkRateLimit } from "@/lib/security/rateLimit";
 import { publicReviewerHandle, rateLimitKey } from "@/lib/api/helpers";
 import { hasDatabase, sql } from "@/lib/db/client";
 import { getStore } from "@/lib/db/memoryStore";
-import { getVideoById } from "@/lib/db/repositories";
+import { getVideoById, checkVideoAccess } from "@/lib/db/repositories";
 import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
-import { hasUserVideoAccessGrant } from "@/lib/db/privateAccessRepositories";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildProtocolEmbedSrc } from "@/lib/commentProtocol/embed";
 import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
-import {
-  privateUnlockCookieName,
-  verifyPrivateVideoUnlockToken,
-} from "@/lib/rmv/accessCodes.js";
+import { privateUnlockCookieName } from "@/lib/rmv/accessCodes.js";
 
 async function listRequestsForVideo(videoId) {
   if (hasDatabase()) {
@@ -79,23 +75,22 @@ export async function GET(req, context) {
 
   // Code-gated private links: verify grant (DB user grant or signed HttpOnly unlock cookie)
   if (!isOwner && !isAdmin && requireAccessCode) {
-    let unlocked = false;
-    if (session?.userId) {
-      unlocked = await hasUserVideoAccessGrant({ videoId: video.id, userId: session.userId });
-    }
-    if (!unlocked) {
-      const jar = await cookies();
-      const unlockCookie = jar.get(privateUnlockCookieName(video.id))?.value || "";
-      unlocked = Boolean(verifyPrivateVideoUnlockToken(unlockCookie, video.id));
-    }
-    if (!unlocked) {
+    const jar = await cookies();
+    const unlockCookieValue = jar.get(privateUnlockCookieName(video.id))?.value || "";
+    const access = await checkVideoAccess({
+      video,
+      userId: session?.userId || "",
+      isAdmin,
+      unlockCookieValue,
+    });
+    if (!access.allowed) {
       return NextResponse.json({
         locked: true,
         requiresAccessCode: true,
         isOwner: false,
         video: {
           id: video.id,
-          title: video.title || "Private video",
+          title: "Private video",
           isPublic: false,
           visibility: "private",
           requireAccessCode: true,

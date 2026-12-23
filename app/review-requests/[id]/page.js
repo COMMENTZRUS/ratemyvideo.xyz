@@ -7,7 +7,12 @@ export async function generateMetadata({ params }) {
     const req = await getReviewRequestById(id);
     if (req) {
       const vid = await getVideoById(req.video_id || req.videoId);
-      if (vid && (vid.is_public || vid.isPublic || req.status === "open")) {
+      const isPublicUnrestricted =
+        Boolean(vid) &&
+        Boolean(vid.is_public || vid.isPublic) &&
+        (vid.visibility || "public") === "public" &&
+        !(vid.require_access_code || vid.requireAccessCode);
+      if (isPublicUnrestricted) {
         return {
           title: vid.title || "Review request",
           description: req.goals || "Peer video review request on ratemyvideo.xyz",

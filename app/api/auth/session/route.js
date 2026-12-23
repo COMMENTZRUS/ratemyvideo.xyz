@@ -8,7 +8,7 @@ import {
   isPrivyServerVerificationConfigured,
   verifyPrivyAccessToken,
 } from "@/lib/auth/privy";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 
 const schema = z.object({
@@ -19,7 +19,7 @@ const schema = z.object({
 });
 
 export async function POST(req) {
-  if (!checkRateLimit(rateLimitKey(req, "rmv_auth_session"), 40, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_auth_session"), 40, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 
@@ -56,14 +56,19 @@ export async function POST(req) {
     }
     resolvedPrivyUserId = subject;
 
-    // Prefer Privy's authoritative user record over client-supplied email/wallet
-    const verifiedProfile = await fetchVerifiedPrivyUser(subject);
+    // Strictly rely on Privy's authoritative user record — NEVER fall back to client-supplied email/wallet
+    let verifiedProfile = null;
+    try {
+      verifiedProfile = await fetchVerifiedPrivyUser(subject);
+    } catch {
+      verifiedProfile = null;
+    }
     if (verifiedProfile) {
-      resolvedEmail = verifiedProfile.email;
-      resolvedWallet = verifiedProfile.wallet;
+      resolvedEmail = verifiedProfile.email || "";
+      resolvedWallet = verifiedProfile.wallet || "";
     } else {
-      resolvedEmail = payload.email;
-      resolvedWallet = payload.wallet;
+      resolvedEmail = "";
+      resolvedWallet = "";
     }
   } else {
     // Local dev without PRIVY_APP_SECRET only
