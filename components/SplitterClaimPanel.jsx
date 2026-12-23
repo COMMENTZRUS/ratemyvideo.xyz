@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useWallets } from "@privy-io/react-auth";
-import { useSolanaWallets } from "@privy-io/react-auth/solana";
+import { useWallets as useSolanaWallets } from "@privy-io/react-auth/solana";
 import {
   EVM_CHAIN_CONFIG,
   SOLANA_NETWORK_CONFIG,

@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { computeTargetHashAsync } from "@commentzrus/protocol-sdk/browser";
+import { verifyProtocolTreeLocally } from "@/lib/commentProtocol/adapter";
 import { getRmvAppId, safeArweaveUrl } from "@/lib/commentProtocol/constants";
-import { verifyProtocolTreeLocally } from "@/lib/commentProtocol/lightVerifier";
-import { computeTargetHash } from "@/lib/commentProtocol/target";
 import { ForceIncludeWatchdogBar } from "@/components/ForceIncludeWatchdogBar";
 import {
   buildDomainEmbedSrc,
@@ -220,7 +220,7 @@ export function CommentProtocolEmbed({
 
     (async () => {
       try {
-        const hash = await computeTargetHash("url", targetUrl);
+        const hash = await computeTargetHashAsync("url", targetUrl);
         const qs = new URLSearchParams({
           appId: resolvedAppId,
           sort,
@@ -239,7 +239,10 @@ export function CommentProtocolEmbed({
         }
         const data = await res.json().catch(() => ({}));
         const rawList = Array.isArray(data.comments) ? data.comments : [];
-        const verifiedList = await verifyProtocolTreeLocally(rawList);
+        const verifiedList = await verifyProtocolTreeLocally(rawList, {
+          expectedTargetHash: hash,
+          appId: resolvedAppId,
+        });
         if (!cancelled) {
           setComments(verifiedList);
           setThreadState("ready");

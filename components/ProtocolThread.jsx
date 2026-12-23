@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePrivy, useSignMessage, useWallets } from "@privy-io/react-auth";
-import { useSolanaWallets } from "@privy-io/react-auth/solana";
-import bs58 from "bs58";
+import {
+  useSignMessage as useSolanaSignMessage,
+  useWallets as useSolanaWallets,
+} from "@privy-io/react-auth/solana";
+import { verifyCommentLocally } from "@commentzrus/protocol-sdk/browser";
 import {
   fetchCommentProof,
   fetchReviewRequestThread,
@@ -11,8 +14,8 @@ import {
   voteProtocolComment,
 } from "@/lib/commentProtocol/adapter.js";
 import { safeArweaveUrl } from "@/lib/commentProtocol/constants.js";
-import { verifyCommentLocally } from "@/lib/commentProtocol/lightVerifier.js";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target.js";
+import { signPrivySolanaMessage } from "@/lib/solana/privySolana.js";
 import { ForceIncludeWatchdogBar } from "@/components/ForceIncludeWatchdogBar.jsx";
 
 function explorerClusterQuery() {
@@ -397,6 +400,7 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
   const { signMessage: signEvmMessage } = useSignMessage();
   const { wallets: evmWallets } = useWallets();
   const { wallets: solanaWallets } = useSolanaWallets();
+  const { signMessage: signSolanaMessage } = useSolanaSignMessage();
   const [thread, setThread] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [replyParent, setReplyParent] = useState("");
@@ -467,9 +471,12 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
         parentId: replyParent || null,
         accessToken: token,
         signMessage: async (message, addr) => {
-          if (solWallet && solWallet.address === addr && typeof solWallet.signMessage === "function") {
-            const bytes = await solWallet.signMessage(new TextEncoder().encode(message));
-            return typeof bytes === "string" ? bytes : bs58.encode(bytes);
+          if (solWallet && solWallet.address === addr) {
+            return signPrivySolanaMessage({
+              signMessage: signSolanaMessage,
+              message,
+              wallet: solWallet,
+            });
           }
           const { signature } = await signEvmMessage(
             { message },

@@ -2,8 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { usePrivy, useWallets } from "@privy-io/react-auth";
-import { useSendTransaction, useSolanaWallets } from "@privy-io/react-auth/solana";
+import {
+  useSignAndSendTransaction,
+  useWallets as useSolanaWallets,
+} from "@privy-io/react-auth/solana";
 import { Connection, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { sendPrivySolanaTransaction } from "@/lib/solana/privySolana";
 import {
   EVM_CHAIN_CONFIG,
   decodeUint256Hex,
@@ -36,7 +40,7 @@ function formatSol(lamports) {
  */
 export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash }) {
   const { authenticated } = usePrivy();
-  const { sendTransaction } = useSendTransaction();
+  const { signAndSendTransaction } = useSignAndSendTransaction();
   const { wallets: solanaWallets, ready: solWalletsReady } = useSolanaWallets();
   const { wallets: evmWallets } = useWallets();
 
@@ -251,12 +255,12 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
 
       let signature = "";
       if (privySolWallet && activeSolAddress === privySolWallet.address) {
-        const sent = await sendTransaction({
+        signature = await sendPrivySolanaTransaction({
+          signAndSendTransaction,
           transaction: tx,
-          connection: conn,
-          address: activeSolAddress,
+          wallet: privySolWallet,
+          network: solCfg.network,
         });
-        signature = sent.signature;
       } else {
         const provider = typeof window !== "undefined" ? window.phantom?.solana || window.solana : null;
         if (!provider?.signAndSendTransaction) {
@@ -285,7 +289,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
     } finally {
       setLoading(false);
     }
-  }, [escrow, activeSolAddress, privySolWallet, sendTransaction, verifyOnServer, flash]);
+  }, [escrow, activeSolAddress, privySolWallet, signAndSendTransaction, verifyOnServer, flash]);
 
   const fundEvmUsdc = useCallback(async () => {
     const evmCfg = escrow?.evmUsdc;
@@ -421,12 +425,12 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
 
       let signature = "";
       if (privySolWallet && activeSolAddress === privySolWallet.address) {
-        const sent = await sendTransaction({
+        signature = await sendPrivySolanaTransaction({
+          signAndSendTransaction,
           transaction: tx,
-          connection: conn,
-          address: activeSolAddress,
+          wallet: privySolWallet,
+          network: escrow.network,
         });
-        signature = sent.signature;
       } else {
         const provider = typeof window !== "undefined" ? window.phantom?.solana || window.solana : null;
         if (!provider?.signAndSendTransaction) {
@@ -451,7 +455,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
     } finally {
       setLoading(false);
     }
-  }, [escrow, activeSolAddress, privySolWallet, sendTransaction, verifyOnServer, flash]);
+  }, [escrow, activeSolAddress, privySolWallet, signAndSendTransaction, verifyOnServer, flash]);
 
   const handleFund = useCallback(() => {
     if (selectedRail === "evm_usdc") return fundEvmUsdc();

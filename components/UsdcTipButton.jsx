@@ -3,8 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallets } from "@privy-io/react-auth";
-import { useSendTransaction, useSolanaWallets } from "@privy-io/react-auth/solana";
+import {
+  useSignAndSendTransaction,
+  useWallets as useSolanaWallets,
+} from "@privy-io/react-auth/solana";
 import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import { sendPrivySolanaTransaction } from "@/lib/solana/privySolana";
 import {
   browserSolanaRpcUrl,
   centsToMicroUsdc,
@@ -32,7 +36,7 @@ export function UsdcTipButton(props) {
 }
 
 function UsdcTipButtonPrivy(props) {
-  const { sendTransaction } = useSendTransaction();
+  const { signAndSendTransaction } = useSignAndSendTransaction();
   const { wallets: solanaWallets } = useSolanaWallets();
   const { wallets: evmWallets } = useWallets();
   return (
@@ -40,7 +44,7 @@ function UsdcTipButtonPrivy(props) {
       {...props}
       privySolWallet={solanaWallets[0] || null}
       privyEvmWallet={evmWallets[0] || null}
-      privySendSolTx={sendTransaction}
+      privySendSolTx={signAndSendTransaction}
     />
   );
 }
@@ -162,12 +166,12 @@ function UsdcTipButtonInner({
 
     let signature = "";
     if (privySolWallet && privySendSolTx) {
-      const receipt = await privySendSolTx({
+      signature = await sendPrivySolanaTransaction({
+        signAndSendTransaction: privySendSolTx,
         transaction: tx,
-        connection: conn,
-        address: privySolWallet.address,
+        wallet: privySolWallet,
+        network,
       });
-      signature = typeof receipt === "string" ? receipt : receipt?.signature || "";
     } else if (injectedProvider?.signAndSendTransaction) {
       const res = await injectedProvider.signAndSendTransaction(tx);
       signature = typeof res === "string" ? res : res?.signature || "";

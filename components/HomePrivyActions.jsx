@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePrivy } from "@privy-io/react-auth";
-import { clearWebDelegatedSession } from "@/lib/commentProtocol/webSessionKey";
+import { clearWebDelegatedSession } from "@commentzrus/protocol-sdk/browser";
 
 async function createServerSession(payload) {
   const res = await fetch("/api/auth/session", {

@@ -1,0 +1,307 @@
+"use client";
+
+import Link from "next/link";
+import { videoThreadTarget } from "@/lib/commentProtocol/target";
+import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
+import { extractYouTubeVideoId, youtubeThumbnailUrl } from "@/lib/videoSource";
+import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
+import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import styles from "@/app/v2/v2.module.css";
+
+export function LatestCutsShowcase({
+  discoverLoading,
+  discoverVideos,
+  copiedKey,
+  copyText,
+  openWatchVideo,
+  onSeeAll,
+}) {
+  return (
+    <section aria-label="Recent videos looking for feedback">
+      <div className={styles.sectionBar}>
+        <div>
+          <h2 className={styles.sectionTitle}>Latest cuts looking for feedback</h2>
+          <p className={styles.sectionHint}>Watch, drop honest critiques, and earn USDC bounties.</p>
+        </div>
+        {discoverVideos.length > 0 ? (
+          <button
+            type="button"
+            className={`${styles.btnSecondary} ${styles.btnSm}`}
+            onClick={onSeeAll}
+          >
+            See all ({discoverVideos.length}) →
+          </button>
+        ) : null}
+      </div>
+
+      {discoverLoading ? (
+        <div className={styles.emptyState}>Loading recent videos…</div>
+      ) : discoverVideos.length === 0 ? (
+        <div className={styles.emptyState}>
+          <strong>No public videos yet.</strong> Drop your first cut above to kick things off!
+        </div>
+      ) : (
+        <div className={styles.videoGrid}>
+          {discoverVideos.slice(0, 4).map((v) => {
+            const shareUrl = videoThreadTarget(v.id).id;
+            const ytId = extractYouTubeVideoId(v.blob_url);
+            return (
+              <article key={v.id} className={styles.videoCard}>
+                <div className={styles.thumbWrap} onClick={() => openWatchVideo(v)}>
+                  {ytId ? (
+                    <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} />
+                  ) : v.blob_url ? (
+                    <video className={styles.thumbVideo} src={v.blob_url} muted playsInline preload="metadata" />
+                  ) : null}
+                  {ytId ? <span className={styles.ytBadge}>YouTube</span> : null}
+                  <div className={styles.thumbPlay}>
+                    <span className={styles.playCircle} aria-hidden="true">
+                      ▶
+                    </span>
+                  </div>
+                </div>
+                <div className={styles.cardBody}>
+                  <h3 className={styles.cardTitle}>{v.title}</h3>
+                  {v.creator_handle ? <div className={styles.cardMeta}>by {v.creator_handle}</div> : null}
+                  {v.description ? <p className={styles.cardDesc}>{v.description}</p> : null}
+                  <div className={styles.cardActions}>
+                    <button
+                      type="button"
+                      className={`${styles.btnPrimary} ${styles.btnSm}`}
+                      onClick={() => openWatchVideo(v)}
+                    >
+                      Watch &amp; comment
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.btnSecondary} ${styles.btnSm}`}
+                      onClick={() => copyText(`card-${v.id}`, shareUrl, "Video link")}
+                    >
+                      {copiedKey === `card-${v.id}` ? "Copied ✓" : "Copy link"}
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function StudioWatchView({
+  activeWatchVideo,
+  setActiveWatchVideo,
+  discoverLoading,
+  discoverVideos,
+  myVideoIdSet,
+  confirmDeleteVideoId,
+  setConfirmDeleteVideoId,
+  deletingVideoId,
+  handleDeleteVideo,
+  copiedKey,
+  copyText,
+  openWatchVideo,
+  onPostNew,
+}) {
+  return (
+    <section>
+      {activeWatchVideo ? (
+        <div className={styles.theater}>
+          <div className={styles.theaterHead}>
+            <div>
+              <h2 className={styles.theaterTitle}>{activeWatchVideo.title}</h2>
+              <div className={styles.cardMeta}>
+                {activeWatchVideo.creator_handle ? `by ${activeWatchVideo.creator_handle}` : "Creator cut"}
+              </div>
+              {activeWatchVideo.description ? (
+                <p style={{ margin: "0.45rem 0 0", fontSize: "0.92rem", color: "#2d4c61" }}>
+                  {activeWatchVideo.description}
+                </p>
+              ) : null}
+            </div>
+            <div className={styles.pillRow}>
+              <button
+                type="button"
+                className={`${styles.btnSecondary} ${styles.btnSm}`}
+                onClick={() =>
+                  copyText(
+                    `theater-${activeWatchVideo.id}`,
+                    videoThreadTarget(activeWatchVideo.id).id,
+                    "Video link",
+                  )
+                }
+              >
+                {copiedKey === `theater-${activeWatchVideo.id}` ? "Copied ✓" : "Copy link"}
+              </button>
+              <Link
+                href={`/videos/${encodeURIComponent(activeWatchVideo.id)}`}
+                className={`${styles.btnSecondary} ${styles.btnSm}`}
+              >
+                Full page ↗
+              </Link>
+              {myVideoIdSet.has(activeWatchVideo.id) ? (
+                confirmDeleteVideoId === activeWatchVideo.id ? (
+                  <>
+                    <button
+                      type="button"
+                      className={`${styles.btnDanger} ${styles.btnSm}`}
+                      disabled={deletingVideoId === activeWatchVideo.id}
+                      onClick={() => handleDeleteVideo(activeWatchVideo)}
+                    >
+                      {deletingVideoId === activeWatchVideo.id ? "Deleting…" : "Confirm delete"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.btnSecondary} ${styles.btnSm}`}
+                      disabled={deletingVideoId === activeWatchVideo.id}
+                      onClick={() => setConfirmDeleteVideoId("")}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className={`${styles.btnDanger} ${styles.btnSm}`}
+                    onClick={() => setConfirmDeleteVideoId(activeWatchVideo.id)}
+                  >
+                    Delete video
+                  </button>
+                )
+              ) : null}
+              <button
+                type="button"
+                className={`${styles.btnSecondary} ${styles.btnSm}`}
+                onClick={() => setActiveWatchVideo(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          <PanoramaCreatorVideo
+            compact
+            panoramaVideoId={pickPanoramaPlaybackId(activeWatchVideo)}
+            rmvVideoId={activeWatchVideo.id}
+            fallbackBlobUrl={activeWatchVideo.blob_url || ""}
+            title={activeWatchVideo.title}
+          />
+
+          <div style={{ marginTop: "1rem" }}>
+            <CommentProtocolEmbed
+              targetUrl={videoThreadTarget(activeWatchVideo.id).id}
+              shareUrl={videoThreadTarget(activeWatchVideo.id).id}
+              minHeight={420}
+              title={`Comments on ${activeWatchVideo.title}`}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      <div className={styles.sectionBar}>
+        <div>
+          <h1 className={styles.sectionTitle} style={{ fontSize: "1.65rem" }}>
+            Watch &amp; Comment
+          </h1>
+          <p className={styles.sectionHint}>Pick any cut to watch and leave feedback right underneath.</p>
+        </div>
+        <button
+          type="button"
+          className={`${styles.btnPrimary} ${styles.btnSm}`}
+          onClick={onPostNew}
+        >
+          + Post a video
+        </button>
+      </div>
+
+      {discoverLoading ? (
+        <div className={styles.emptyState}>Loading public videos…</div>
+      ) : discoverVideos.length === 0 ? (
+        <div className={styles.emptyState}>
+          <p style={{ margin: "0 0 0.9rem" }}>No public cuts have been shared yet.</p>
+          <button type="button" className={styles.btnPrimary} onClick={onPostNew}>
+            Upload the first video
+          </button>
+        </div>
+      ) : (
+        <div className={styles.videoGrid}>
+          {discoverVideos.map((v) => {
+            const shareUrl = videoThreadTarget(v.id).id;
+            const isSelected = activeWatchVideo?.id === v.id;
+            const ytId = extractYouTubeVideoId(v.blob_url);
+            return (
+              <article key={v.id} className={styles.videoCard}>
+                <div className={styles.thumbWrap} onClick={() => openWatchVideo(v)}>
+                  {ytId ? (
+                    <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} />
+                  ) : v.blob_url ? (
+                    <video className={styles.thumbVideo} src={v.blob_url} muted playsInline preload="metadata" />
+                  ) : null}
+                  {ytId ? <span className={styles.ytBadge}>YouTube</span> : null}
+                  <div className={styles.thumbPlay}>
+                    <span className={styles.playCircle} aria-hidden="true">
+                      ▶
+                    </span>
+                  </div>
+                </div>
+                <div className={styles.cardBody}>
+                  <h3 className={styles.cardTitle}>{v.title}</h3>
+                  {v.creator_handle ? <div className={styles.cardMeta}>by {v.creator_handle}</div> : null}
+                  {v.description ? <p className={styles.cardDesc}>{v.description}</p> : null}
+                  <div className={styles.cardActions}>
+                    <button
+                      type="button"
+                      className={`${styles.btnPrimary} ${styles.btnSm}`}
+                      onClick={() => openWatchVideo(v)}
+                    >
+                      {isSelected ? "Watching now" : "Watch & comment"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.btnSecondary} ${styles.btnSm}`}
+                      onClick={() => copyText(`watch-${v.id}`, shareUrl, "Video link")}
+                    >
+                      {copiedKey === `watch-${v.id}` ? "Copied ✓" : "Copy link"}
+                    </button>
+                    {myVideoIdSet.has(v.id) ? (
+                      confirmDeleteVideoId === v.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className={`${styles.btnDanger} ${styles.btnSm}`}
+                            disabled={deletingVideoId === v.id}
+                            onClick={() => handleDeleteVideo(v)}
+                          >
+                            {deletingVideoId === v.id ? "Deleting…" : "Confirm"}
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.btnSecondary} ${styles.btnSm}`}
+                            disabled={deletingVideoId === v.id}
+                            onClick={() => setConfirmDeleteVideoId("")}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className={`${styles.btnDanger} ${styles.btnSm}`}
+                          onClick={() => setConfirmDeleteVideoId(v.id)}
+                        >
+                          Delete
+                        </button>
+                      )
+                    ) : null}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

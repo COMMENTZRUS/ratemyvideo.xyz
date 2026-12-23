@@ -22,6 +22,11 @@ const cspHeader = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  turbopack: {
+    resolveAlias: {
+      "@solana-program/memo": "./lib/solana/memoShim.js",
+    },
+  },
   async redirects() {
     return [
       {

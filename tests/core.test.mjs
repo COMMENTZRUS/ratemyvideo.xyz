@@ -39,26 +39,22 @@ import {
   resolveCommentProtocolEmbedOrigin,
 } from "../lib/commentProtocol/embed.js";
 import {
-  flattenProtocolRoots,
-  getCommentProtocolServerOrigin,
-  isContentAddressedCommentId,
-  safeArweaveUrl,
-} from "../lib/commentProtocol/constants.js";
-import {
-  buildSignatureMessageAsync,
-  buildUnsignedComment,
-} from "../lib/commentProtocol/canonical-comment.js";
-import {
   VOTE_SCHEMA,
   VOTE_SIGNATURE_DOMAIN,
+  buildSignatureMessageAsync,
+  buildUnsignedCommentAsync,
+  isContentAddressedCommentId,
   signWebSessionMessage,
   signWebVotePayload,
-} from "../lib/commentProtocol/webSessionKey.js";
-import {
   verifyCommentLocally,
-  verifyEd25519Message,
   verifyMerkleProofLocally,
-} from "../lib/commentProtocol/lightVerifier.js";
+  verifyVoteSignature,
+} from "@commentzrus/protocol-sdk/browser";
+import {
+  flattenProtocolRoots,
+  getCommentProtocolServerOrigin,
+  safeArweaveUrl,
+} from "../lib/commentProtocol/constants.js";
 import { Keypair } from "@solana/web3.js";
 import { resolvePanoramaAssetUrl } from "../lib/panoramaMarket.js";
 import {
@@ -1058,7 +1054,7 @@ describe("Comment Protocol 3-phase ZK rollup parity", () => {
     // 1. Option 3 ZK-verifiable vote signing matches exact canonical payload
     const commentId = "b".repeat(64);
     const cidHash = "c".repeat(64);
-    const signedVote = await signWebVotePayload({
+    const signedVote = signWebVotePayload({
       session,
       commentId,
       commentCidHash: cidHash,
@@ -1068,22 +1064,8 @@ describe("Comment Protocol 3-phase ZK rollup parity", () => {
     assert.equal(signedVote.schema, VOTE_SCHEMA);
     assert.equal(signedVote.voter, session.pubkey);
     assert.equal(signedVote.client, "ratemyvideo-web");
-
-    const expectedVoteMessage = [
-      VOTE_SIGNATURE_DOMAIN,
-      VOTE_SCHEMA,
-      session.pubkey,
-      commentId,
-      cidHash,
-      "1",
-      signedVote.created_at,
-      signedVote.nonce,
-      "ratemyvideo-web",
-    ].join("\n");
-    assert.equal(
-      await verifyEd25519Message(session.pubkey, signedVote.signature, expectedVoteMessage),
-      true,
-    );
+    assert.equal(VOTE_SIGNATURE_DOMAIN, "COMMENT_PROTOCOL_VOTE_V1");
+    assert.equal(verifyVoteSignature(signedVote), true);
 
     // 2. Build & verify a real 2-leaf RFC-6962 Merkle tree (0x01 || leaf0 || leaf1)
     const leaf0Hex = "11".repeat(32);
@@ -1100,14 +1082,14 @@ describe("Comment Protocol 3-phase ZK rollup parity", () => {
     assert.equal(await verifyMerkleProofLocally(leaf0Hex, 1, [leaf1Hex], rootHex), false);
 
     // 3. Full local comment verification (Ed25519 + RFC-6962 Merkle + Arweave DA)
-    const unsigned = await buildUnsignedComment({
+    const unsigned = await buildUnsignedCommentAsync({
       author: session.pubkey,
       target: { type: "url", id: "https://ratemyvideo.xyz/videos/vid_test123" },
       body: "Strong 3-second hook; tighten the transition at 0:12.",
       client: "ratemyvideo-web",
     });
     const commentMsg = await buildSignatureMessageAsync(unsigned);
-    const commentSig = await signWebSessionMessage(session, commentMsg);
+    const commentSig = signWebSessionMessage(session, commentMsg);
 
     const arweaveTxId = "Z".repeat(43);
     const verified = await verifyCommentLocally({

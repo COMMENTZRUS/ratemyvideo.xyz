@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useSolanaWallets } from "@privy-io/react-auth/solana";
+import { useWallets as useSolanaWallets } from "@privy-io/react-auth/solana";
 import { SplitterClaimPanel } from "@/components/SplitterClaimPanel";
 import { DirectMessagesPanel } from "@/components/DirectMessagesPanel";
 

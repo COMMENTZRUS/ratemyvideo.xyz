@@ -2,16 +2,20 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Connection, Transaction } from "@solana/web3.js";
-import { useSendTransaction, useSolanaWallets } from "@privy-io/react-auth/solana";
+import {
+  useSignAndSendTransaction,
+  useWallets as useSolanaWallets,
+} from "@privy-io/react-auth/solana";
+import {
+  computeTargetHashAsync,
+  loadWatchdogPosts,
+  removeWatchdogPost,
+} from "@commentzrus/protocol-sdk/browser";
 import {
   ingestForceIncludeTx,
   prepareForceIncludeComment,
 } from "@/lib/commentProtocol/adapter.js";
-import {
-  loadWatchdogPosts,
-  removeWatchdogPost,
-} from "@/lib/commentProtocol/lightVerifier.js";
-import { computeTargetHash } from "@/lib/commentProtocol/target.js";
+import { sendPrivySolanaTransaction } from "@/lib/solana/privySolana.js";
 import { browserSolanaRpcUrl, waitForSolanaTxConfirmed } from "@/lib/usdc/escrow.js";
 
 const HAS_PRIVY = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
@@ -46,19 +50,25 @@ function detectInjectedSolanaProvider() {
 
 export function ForceIncludeWatchdogBar(props) {
   if (!HAS_PRIVY) {
-    return <ForceIncludeWatchdogBarInner {...props} solanaWallets={[]} sendTransaction={null} />;
+    return (
+      <ForceIncludeWatchdogBarInner
+        {...props}
+        solanaWallets={[]}
+        signAndSendTransaction={null}
+      />
+    );
   }
   return <ForceIncludeWatchdogBarPrivy {...props} />;
 }
 
 function ForceIncludeWatchdogBarPrivy(props) {
   const { wallets: solanaWallets } = useSolanaWallets();
-  const { sendTransaction } = useSendTransaction();
+  const { signAndSendTransaction } = useSignAndSendTransaction();
   return (
     <ForceIncludeWatchdogBarInner
       {...props}
       solanaWallets={solanaWallets}
-      sendTransaction={sendTransaction}
+      signAndSendTransaction={signAndSendTransaction}
     />
   );
 }
@@ -70,10 +80,10 @@ function ForceIncludeWatchdogBarInner({
   filterIsAll = true,
   onIngested = null,
   solanaWallets = [],
-  sendTransaction = null,
+  signAndSendTransaction = null,
 }) {
   const [targetHash, setTargetHash] = useState("");
-  const [watchdogPosts, setWatchdogPosts] = useState(() => loadWatchdogPosts());
+  const [watchdogPosts, setWatchdogPosts] = useState([]);
   const [working, setWorking] = useState(false);
   const [prepared, setPrepared] = useState(null);
   const [manualTxSig, setManualTxSig] = useState("");
@@ -82,7 +92,17 @@ function ForceIncludeWatchdogBarInner({
   const [ingestedTxSig, setIngestedTxSig] = useState("");
 
   useEffect(() => {
-    setWatchdogPosts(loadWatchdogPosts());
+    let cancelled = false;
+    void loadWatchdogPosts()
+      .then((posts) => {
+        if (!cancelled) setWatchdogPosts(posts);
+      })
+      .catch(() => {
+        if (!cancelled) setWatchdogPosts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [loadedComments]);
 
   useEffect(() => {
@@ -93,7 +113,7 @@ function ForceIncludeWatchdogBarInner({
     let cancelled = false;
     void (async () => {
       try {
-        const hash = await computeTargetHash("url", targetUrl);
+        const hash = await computeTargetHashAsync("url", targetUrl);
         if (!cancelled) setTargetHash(hash);
       } catch {
         if (!cancelled) setTargetHash("");
@@ -149,7 +169,7 @@ function ForceIncludeWatchdogBarInner({
       setPrepared(prep);
 
       // Direct 1-click broadcast if we received an unsigned Solana L1 Memo tx and have a signer
-      if (prep.unsignedTxBase64 && (injected || (privySol && sendTransaction))) {
+      if (prep.unsignedTxBase64 && (injected || (privySol && signAndSendTransaction))) {
         try {
           setStatusMsg("Sign the Solana L1 Memo transaction in your wallet…");
           const tx = Transaction.from(base64ToUint8Array(prep.unsignedTxBase64));
@@ -166,13 +186,12 @@ function ForceIncludeWatchdogBarInner({
                 skipPreflight: false,
               });
             }
-          } else if (privySol && sendTransaction) {
-            const sent = await sendTransaction({
+          } else if (privySol && signAndSendTransaction) {
+            txSig = await sendPrivySolanaTransaction({
+              signAndSendTransaction,
               transaction: tx,
-              connection: conn,
-              address: privySol.address,
+              wallet: privySol,
             });
-            txSig = typeof sent === "string" ? sent : sent?.signature || "";
           }
 
           if (txSig) {
@@ -180,8 +199,8 @@ function ForceIncludeWatchdogBarInner({
             await waitForSolanaTxConfirmed(conn, txSig, 25_000);
             setStatusMsg("Ingesting force-included comment from Solana L1…");
             await ingestForceIncludeTx(txSig);
-            removeWatchdogPost(record.id);
-            setWatchdogPosts(loadWatchdogPosts());
+            const remaining = await removeWatchdogPost(record.id);
+            setWatchdogPosts(remaining);
             setPrepared(null);
             setIngestedTxSig(txSig);
             setStatusMsg("");
@@ -216,8 +235,10 @@ function ForceIncludeWatchdogBarInner({
     setStatusMsg("Verifying Solana L1 transaction and ingesting…");
     try {
       await ingestForceIncludeTx(sig);
-      if (activeRecord) removeWatchdogPost(activeRecord.id);
-      setWatchdogPosts(loadWatchdogPosts());
+      const remaining = activeRecord
+        ? await removeWatchdogPost(activeRecord.id)
+        : await loadWatchdogPosts();
+      setWatchdogPosts(remaining);
       setPrepared(null);
       setManualTxSig("");
       setIngestedTxSig(sig);
@@ -286,8 +307,9 @@ function ForceIncludeWatchdogBarInner({
                 className="btn btn-sm btn-secondary"
                 disabled={working}
                 onClick={() => {
-                  removeWatchdogPost(activeRecord.id);
-                  setWatchdogPosts(loadWatchdogPosts());
+                  void removeWatchdogPost(activeRecord.id).then((remaining) => {
+                    setWatchdogPosts(remaining);
+                  });
                 }}
               >
                 Dismiss

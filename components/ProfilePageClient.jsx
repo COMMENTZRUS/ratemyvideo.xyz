@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SiteHeader } from "@/components/SiteHeader";
 import { DirectMessagesPanel } from "@/components/DirectMessagesPanel";
-import { clearWebDelegatedSession } from "@/lib/commentProtocol/webSessionKey";
+import { clearWebDelegatedSession } from "@commentzrus/protocol-sdk/browser";
 
 function formatProfileHandle(userId) {
   const id = String(userId || "").trim();
