@@ -21,6 +21,6 @@ jobs:
 
       - name: Remote smoke
         env:
-          SMOKE_BASE_URL: ${{ secrets.SMOKE_BASE_URL }}
+          SMOKE_BASE_URL: ${{ secrets.SMOKE_BASE_URL || 'https://ratemyvideo.xyz' }}
           SMOKE_STRICT: "true"
         run: npm run smoke
