@@ -13,6 +13,8 @@ const postSchema = z.object({
   youtubeUrl: z.string().trim().max(500).optional().default(""),
   title: z.string().trim().min(1, "Video title is required").max(500),
   description: z.string().max(5000).optional().default(""),
+  visibility: z.enum(["public", "private"]).optional().default("private"),
+  requireAccessCode: z.boolean().optional().default(false),
   mimeType: z.string().max(120).optional().default("video/mp4"),
   filename: z.string().max(255).optional(),
   dataBase64: z.string().max(6_000_000).optional(),
@@ -69,24 +71,34 @@ export async function POST(req) {
     }
   }
 
+  const visibility =
+    body.visibility === "public" && !body.requireAccessCode ? "public" : "private";
+  const requireAccessCode = visibility === "private" ? Boolean(body.requireAccessCode) : false;
+
   let video = await createVideo({
     userId: session.userId,
     storageKey: finalStorageKey,
     blobUrl: finalBlobUrl,
     title: body.title,
     description: body.description,
+    visibility,
+    requireAccessCode,
   });
 
+  // Never auto-publish private or code-gated videos to Panorama's public playback API
+  const allowPanorama = visibility === "public" && !requireAccessCode;
   const panorama = isYouTube
     ? { ok: false, skipped: true, reason: "youtube_embed" }
-    : await uploadAndRegisterPanoramaVideo({
-        rmvVideoId: video.id,
-        title: body.title,
-        filename: body.filename || "upload.mp4",
-        mimeType: body.mimeType,
-        dataBase64: body.dataBase64,
-        fallbackSourceUrl: finalBlobUrl || "",
-      });
+    : !allowPanorama
+      ? { ok: false, skipped: true, reason: "private_video" }
+      : await uploadAndRegisterPanoramaVideo({
+          rmvVideoId: video.id,
+          title: body.title,
+          filename: body.filename || "upload.mp4",
+          mimeType: body.mimeType,
+          dataBase64: body.dataBase64,
+          fallbackSourceUrl: finalBlobUrl || "",
+        });
 
   if (panorama.ok && panorama.panoramaVideoId) {
     const updated = await updateVideoPanoramaId(video.id, session.userId, panorama.panoramaVideoId);

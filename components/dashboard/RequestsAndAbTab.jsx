@@ -4,6 +4,12 @@ import { useState } from "react";
 import { fetchReviewRequestThread } from "@/lib/commentProtocol/adapter";
 import { RequestDetailsCard } from "@/components/dashboard/RequestDetailsCard";
 
+const DEFAULT_SOLANA_NETWORK = ["mainnet", "mainnet-beta"].includes(
+  String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").trim().toLowerCase(),
+)
+  ? "mainnet-beta"
+  : "devnet";
+
 export function RequestsAndAbTab({
   videos,
   templates,
@@ -173,17 +179,7 @@ export function RequestsAndAbTab({
     }
   }
 
-  async function toggleReviews(requestId) {
-    if (expandedRequestId === requestId) {
-      setExpandedRequestId("");
-      setExpandedReviews([]);
-      setSummaryData(null);
-      setReadinessData(null);
-      return;
-    }
-    setExpandedRequestId(requestId);
-    setSummaryData(null);
-    setReadinessData(null);
+  async function reloadReviews(requestId) {
     try {
       const [revRes, readyRes] = await Promise.all([
         fetch(`/api/review-requests/${encodeURIComponent(requestId)}/reviews`, {
@@ -203,6 +199,20 @@ export function RequestsAndAbTab({
     } catch {
       flash("error", "Could not load reviews.");
     }
+  }
+
+  async function toggleReviews(requestId) {
+    if (expandedRequestId === requestId) {
+      setExpandedRequestId("");
+      setExpandedReviews([]);
+      setSummaryData(null);
+      setReadinessData(null);
+      return;
+    }
+    setExpandedRequestId(requestId);
+    setSummaryData(null);
+    setReadinessData(null);
+    await reloadReviews(requestId);
   }
 
   async function loadSummary(requestId) {
@@ -235,7 +245,11 @@ export function RequestsAndAbTab({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ amountCents, minTopPercentile: pct }),
+        body: JSON.stringify({
+          amountCents,
+          minTopPercentile: pct,
+          network: DEFAULT_SOLANA_NETWORK,
+        }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Could not create bounty");
@@ -534,6 +548,7 @@ export function RequestsAndAbTab({
               bountyRefreshKey={bountyRefreshKey}
               busyAction={busyAction}
               toggleReviews={toggleReviews}
+              reloadReviews={reloadReviews}
               copyShareUrl={copyShareUrl}
               updateRequestStatus={updateRequestStatus}
               deleteRequest={deleteRequest}

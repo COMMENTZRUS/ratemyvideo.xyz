@@ -18,6 +18,7 @@ export function RequestDetailsCard({
   bountyRefreshKey,
   busyAction,
   toggleReviews,
+  reloadReviews,
   copyShareUrl,
   updateRequestStatus,
   deleteRequest,
@@ -283,7 +284,7 @@ export function RequestDetailsCard({
                 requestId={r.id}
                 reviews={expandedReviews}
                 allowInteract
-                onProofSynced={() => void toggleReviews(r.id)}
+                onProofSynced={() => void (reloadReviews ? reloadReviews(r.id) : null)}
               />
             </div>
           </details>

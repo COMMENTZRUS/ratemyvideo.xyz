@@ -1,19 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { usePrivy, useSignMessage, useWallets } from "@privy-io/react-auth";
+import { usePrivy } from "@privy-io/react-auth";
 import {
   useSignMessage as useSolanaSignMessage,
   useWallets as useSolanaWallets,
 } from "@privy-io/react-auth/solana";
-import { verifyCommentLocally } from "@commentzrus/protocol-sdk/browser";
+import {
+  computeTargetHashAsync,
+  verifyCommentLocally,
+} from "@commentzrus/protocol-sdk/browser";
 import {
   fetchCommentProof,
   fetchReviewRequestThread,
   postReviewRequestComment,
   voteProtocolComment,
 } from "@/lib/commentProtocol/adapter.js";
-import { safeArweaveUrl } from "@/lib/commentProtocol/constants.js";
+import { getRmvAppId, safeArweaveUrl } from "@/lib/commentProtocol/constants.js";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target.js";
 import { signPrivySolanaMessage } from "@/lib/solana/privySolana.js";
 import { ForceIncludeWatchdogBar } from "@/components/ForceIncludeWatchdogBar.jsx";
@@ -31,6 +34,7 @@ function explorerClusterQuery() {
 function CommentNode({
   node,
   depth,
+  target,
   canInteract,
   busyId,
   onReply,
@@ -69,6 +73,10 @@ function CommentNode({
   const cleanForceTx = typeof node.forceIncludeTxSig === "string" ? node.forceIncludeTxSig.trim() : "";
   const isForceIncluded = node.source === "solana_force_include" || Boolean(cleanForceTx);
   const localVer = proofDetail?.localVerification || node.localVerification || null;
+  const isTampered = localVer?.status === "tampered";
+  const proofArweaveHref = proofDetail
+    ? safeArweaveUrl(proofDetail.arweaveTxId, proofDetail.arweaveUrl)
+    : null;
 
   // Comment Protocol Merkle batch anchors (node.commitTxSignature) are committed on Solana mainnet.
   const solscanHref = commitTx
@@ -94,8 +102,9 @@ function CommentNode({
       }
       const merged = {
         ...node,
+        cidHash: fetched.cidHash || node.cidHash,
         merkleRoot: fetched.merkleRoot || node.merkleRoot,
-        leafHash: fetched.leafHash || fetched.cidHash || node.leafHash || node.cidHash,
+        leafHash: fetched.leafHash || node.leafHash,
         leafIndex: typeof fetched.leafIndex === "number" ? fetched.leafIndex : node.leafIndex,
         merkleProof: Array.isArray(fetched.merkleProof) ? fetched.merkleProof : node.merkleProof,
         signature: fetched.signature || node.signature,
@@ -106,7 +115,13 @@ function CommentNode({
         arweaveTxId: fetched.arweaveTxId || node.arweaveTxId,
         source: fetched.source || node.source,
       };
-      const localVerification = await verifyCommentLocally(merged);
+      const expectedTargetHash = target?.id
+        ? await computeTargetHashAsync(target.type || "url", target.id)
+        : undefined;
+      const localVerification = await verifyCommentLocally(merged, {
+        ...(expectedTargetHash ? { expectedTargetHash } : {}),
+        appId: getRmvAppId(),
+      });
       setProofDetail({ ...fetched, localVerification });
     } catch (e) {
       setProofErr(e?.message || "Could not verify proof.");
@@ -124,7 +139,7 @@ function CommentNode({
         borderRadius: 14,
         background: "rgba(255,255,255,0.88)",
         border:
-          localVer?.status === "tampered"
+          isTampered
             ? "1px solid rgba(220, 38, 38, 0.45)"
             : "1px solid rgba(112,155,180,0.22)",
       }}
@@ -150,7 +165,7 @@ function CommentNode({
           >
             ✓ Verified locally
           </span>
-        ) : localVer?.status === "tampered" ? (
+        ) : isTampered ? (
           <span
             className="badge badge--warn"
             title={localVer.summary}
@@ -158,8 +173,16 @@ function CommentNode({
           >
             ⚠ Unverified
           </span>
+        ) : localVer?.status === "legacy" ? (
+          <span
+            className="badge"
+            title={localVer.summary || "Unsigned legacy indexer record"}
+            style={{ fontSize: "0.73rem", opacity: 0.85 }}
+          >
+            Unsigned legacy
+          </span>
         ) : null}
-        {commitTx ? (
+        {!isTampered && commitTx ? (
           <a
             href={solscanHref}
             target="_blank"
@@ -170,7 +193,7 @@ function CommentNode({
           >
             ✓ Solana ({commitTx.slice(0, 8)}…) ↗
           </a>
-        ) : verifiedOnChain && proofHref ? (
+        ) : !isTampered && verifiedOnChain && proofHref ? (
           <a
             href={proofHref}
             target="_blank"
@@ -182,7 +205,7 @@ function CommentNode({
             ✓ On-chain proof
           </a>
         ) : null}
-        {arweaveUrl ? (
+        {!isTampered && arweaveUrl ? (
           <a
             href={arweaveUrl}
             target="_blank"
@@ -294,15 +317,15 @@ function CommentNode({
               {typeof proofDetail.leafIndex === "number" ? ` (leaf #${proofDetail.leafIndex})` : ""}
             </div>
           ) : null}
-          {proofDetail.arweaveTxId ? (
+          {proofArweaveHref ? (
             <div>
               <strong>Arweave DA:</strong>{" "}
               <a
-                href={safeArweaveUrl(proofDetail.arweaveTxId, proofDetail.arweaveUrl) || "#"}
+                href={proofArweaveHref}
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                {proofDetail.arweaveTxId} ↗
+                {proofDetail.arweaveTxId || proofArweaveHref} ↗
               </a>
             </div>
           ) : null}
@@ -315,6 +338,7 @@ function CommentNode({
               key={r.id}
               node={r}
               depth={depth + 1}
+              target={target}
               canInteract={canInteract}
               busyId={busyId}
               onReply={onReply}
@@ -329,10 +353,35 @@ function CommentNode({
   );
 }
 
+function ThreadUnavailableBanner({ onRetry }) {
+  return (
+    <div
+      role="status"
+      style={{
+        margin: "0.5rem 0 0.75rem",
+        padding: "0.85rem 1rem",
+        borderRadius: 14,
+        border: "1px dashed rgba(14, 165, 233, 0.34)",
+        background: "rgba(240, 249, 255, 0.8)",
+      }}
+    >
+      <p style={{ margin: "0 0 0.3rem", fontWeight: 700, fontSize: "0.88rem", color: "#0e2536" }}>
+        Comment Protocol thread is temporarily offline
+      </p>
+      <p className="muted" style={{ margin: "0 0 0.6rem", fontSize: "0.82rem" }}>
+        Could not reach the Comment Protocol indexer right now. Any locally cached signed comments
+        remain eligible for Solana L1 Force-Include above.
+      </p>
+      <button type="button" className="btn btn-sm btn-secondary" onClick={onRetry}>
+        Retry sync
+      </button>
+    </div>
+  );
+}
+
 function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
   const [thread, setThread] = useState([]);
-  const [loaded, setLoaded] = useState(false);
-  const [status, setStatus] = useState("");
+  const [threadState, setThreadState] = useState("loading"); // loading | ready | unavailable
   const target = useMemo(() => reviewRequestThreadTarget(requestId), [requestId]);
   const reviewByProtocolId = useMemo(() => {
     const m = new Map();
@@ -345,12 +394,14 @@ function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
 
   const reload = useCallback(async () => {
     if (!requestId) return;
+    setThreadState("loading");
     try {
       const tree = await fetchReviewRequestThread(requestId);
       setThread(tree);
-      setLoaded(true);
-    } catch (e) {
-      setStatus(e?.message || "Could not load Comment Protocol thread.");
+      setThreadState("ready");
+    } catch {
+      setThread([]);
+      setThreadState("unavailable");
     }
   }, [requestId]);
 
@@ -366,43 +417,45 @@ function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
       <ForceIncludeWatchdogBar
         targetUrl={target.id}
         loadedComments={thread}
-        threadLoaded={loaded}
+        threadLoaded={threadState === "ready"}
+        threadUnavailable={threadState === "unavailable"}
         filterIsAll
         onIngested={() => void reload()}
       />
-      {status ? (
-        <p className="muted" role="status">
-          {status}
-        </p>
-      ) : null}
-      {!thread.length ? <p className="muted">No protocol comments yet.</p> : null}
-      <ul style={{ listStyle: "none", paddingLeft: 0 }}>
-        {thread.map((node) => (
-          <CommentNode
-            key={node.id}
-            node={node}
-            depth={0}
-            canInteract={false}
-            busyId=""
-            onReply={() => {}}
-            onUpvote={() => {}}
-            onSyncProof={() => {}}
-            reviewByProtocolId={reviewByProtocolId}
-          />
-        ))}
-      </ul>
+      {threadState === "loading" ? (
+        <p className="muted">Loading Comment Protocol thread…</p>
+      ) : threadState === "unavailable" ? (
+        <ThreadUnavailableBanner onRetry={() => void reload()} />
+      ) : !thread.length ? (
+        <p className="muted">No protocol comments yet.</p>
+      ) : (
+        <ul style={{ listStyle: "none", paddingLeft: 0 }}>
+          {thread.map((node) => (
+            <CommentNode
+              key={node.id}
+              node={node}
+              depth={0}
+              target={target}
+              canInteract={false}
+              busyId=""
+              onReply={() => {}}
+              onUpvote={() => {}}
+              onSyncProof={() => {}}
+              reviewByProtocolId={reviewByProtocolId}
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
 
 function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = true, onProofSynced }) {
   const privy = usePrivy();
-  const { signMessage: signEvmMessage } = useSignMessage();
-  const { wallets: evmWallets } = useWallets();
   const { wallets: solanaWallets } = useSolanaWallets();
   const { signMessage: signSolanaMessage } = useSolanaSignMessage();
   const [thread, setThread] = useState([]);
-  const [loaded, setLoaded] = useState(false);
+  const [threadState, setThreadState] = useState("loading"); // loading | ready | unavailable
   const [replyParent, setReplyParent] = useState("");
   const [replyBody, setReplyBody] = useState("");
   const [status, setStatus] = useState("");
@@ -422,12 +475,14 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
 
   const load = useCallback(async () => {
     if (!requestId) return;
+    setThreadState("loading");
     try {
       const tree = await fetchReviewRequestThread(requestId);
       setThread(tree);
-      setLoaded(true);
-    } catch (e) {
-      setStatus(e?.message || "Failed to load thread");
+      setThreadState("ready");
+    } catch {
+      setThread([]);
+      setThreadState("unavailable");
     }
   }, [requestId]);
 
@@ -448,12 +503,11 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
       return;
     }
 
-    const solWallet = solanaWallets[0];
-    const evmWallet = evmWallets[0];
-    const address = solWallet?.address || evmWallet?.address || "";
+    const solWallet = solanaWallets[0] || null;
+    const solAddress = solWallet?.address || "";
     const ownerId = privy.user?.id || "";
-    if (!ownerId && !address) {
-      setStatus("Sign in or connect a wallet to sign replies.");
+    if (!ownerId && !solAddress) {
+      setStatus("Sign in or connect a Solana wallet to sign replies.");
       return;
     }
 
@@ -464,26 +518,24 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
       const token = (await getAccessToken()) || "";
       await postReviewRequestComment({
         requestId,
-        walletAddress: address,
+        walletAddress: solAddress,
         ownerId,
         getAccessToken,
         body: cleanBody,
         parentId: replyParent || null,
         accessToken: token,
-        signMessage: async (message, addr) => {
-          if (solWallet && solWallet.address === addr) {
-            return signPrivySolanaMessage({
-              signMessage: signSolanaMessage,
-              message,
-              wallet: solWallet,
-            });
-          }
-          const { signature } = await signEvmMessage(
-            { message },
-            { address: addr, uiOptions: { showWalletUIs: false } },
-          );
-          return signature;
-        },
+        signMessage: solWallet
+          ? async (message, addr) => {
+              if (solWallet.address !== addr) {
+                throw new Error("Connected Solana wallet does not match signing address.");
+              }
+              return signPrivySolanaMessage({
+                signMessage: signSolanaMessage,
+                message,
+                wallet: solWallet,
+              });
+            }
+          : undefined,
       });
       setReplyBody("");
       setReplyParent("");
@@ -551,7 +603,8 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
       <ForceIncludeWatchdogBar
         targetUrl={target.id}
         loadedComments={thread}
-        threadLoaded={loaded}
+        threadLoaded={threadState === "ready"}
+        threadUnavailable={threadState === "unavailable"}
         filterIsAll
         onIngested={() => void load()}
       />
@@ -560,22 +613,30 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
           {status}
         </p>
       ) : null}
-      {!thread.length ? <p className="muted">No protocol comments yet.</p> : null}
-      <ul style={{ listStyle: "none", paddingLeft: 0 }}>
-        {thread.map((node) => (
-          <CommentNode
-            key={node.id}
-            node={node}
-            depth={0}
-            canInteract={canInteract}
-            busyId={busyId}
-            onReply={setReplyParent}
-            onUpvote={upvote}
-            onSyncProof={syncProof}
-            reviewByProtocolId={reviewByProtocolId}
-          />
-        ))}
-      </ul>
+      {threadState === "loading" ? (
+        <p className="muted">Loading Comment Protocol thread…</p>
+      ) : threadState === "unavailable" ? (
+        <ThreadUnavailableBanner onRetry={() => void load()} />
+      ) : !thread.length ? (
+        <p className="muted">No protocol comments yet.</p>
+      ) : (
+        <ul style={{ listStyle: "none", paddingLeft: 0 }}>
+          {thread.map((node) => (
+            <CommentNode
+              key={node.id}
+              node={node}
+              depth={0}
+              target={target}
+              canInteract={canInteract}
+              busyId={busyId}
+              onReply={setReplyParent}
+              onUpvote={upvote}
+              onSyncProof={syncProof}
+              reviewByProtocolId={reviewByProtocolId}
+            />
+          ))}
+        </ul>
+      )}
       {canInteract && replyParent ? (
         <div className="panel" style={{ marginTop: 12 }}>
           <div className="field">

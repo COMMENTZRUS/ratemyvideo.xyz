@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import styles from "./DirectMessagesPanel.module.css";
 
@@ -10,6 +10,7 @@ export function DirectMessagesPanel({
   myVideos = [],
   flash = null,
 }) {
+  const appliedDeepLinkRef = useRef("");
   const [threads, setThreads] = useState([]);
   const [directory, setDirectory] = useState([]);
   const [videos, setVideos] = useState(Array.isArray(myVideos) ? myVideos : []);
@@ -20,7 +21,7 @@ export function DirectMessagesPanel({
   const [loadingMsgs, setLoadingMsgs] = useState(false);
 
   // New message / invite composer
-  const [showNew, setShowNew] = useState(Boolean(initialPeerUserId));
+  const [showNew, setShowNew] = useState(Boolean(initialPeerUserId || initialVideoId));
   const [peerSearch, setPeerSearch] = useState("");
   const [selectedPeerId, setSelectedPeerId] = useState(initialPeerUserId || "");
   const [newBody, setNewBody] = useState("");
@@ -30,7 +31,7 @@ export function DirectMessagesPanel({
 
   // Active thread reply composer
   const [replyBody, setReplyBody] = useState("");
-  const [replyInviteVideoId, setReplyInviteVideoId] = useState("");
+  const [replyInviteVideoId, setReplyInviteVideoId] = useState(initialVideoId || "");
   const [replyGenerateCode, setReplyGenerateCode] = useState(true);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState({ type: "", text: "" });
@@ -63,14 +64,34 @@ export function DirectMessagesPanel({
         setThreads(nextThreads);
         setDirectory(tj.directory || []);
 
-        if (initialPeerUserId) {
-          const existing = nextThreads.find((t) => t.peerUserId === initialPeerUserId);
-          if (existing) {
-            setSelectedThreadId(existing.id);
-            setShowNew(false);
-          } else {
-            setSelectedPeerId(initialPeerUserId);
+        const deepLinkKey = `${initialPeerUserId}:${initialVideoId}`;
+        const shouldApplyDeepLink = Boolean(
+          (initialPeerUserId || initialVideoId) && appliedDeepLinkRef.current !== deepLinkKey,
+        );
+
+        if (shouldApplyDeepLink) {
+          appliedDeepLinkRef.current = deepLinkKey;
+          if (initialPeerUserId) {
+            const existing = nextThreads.find((t) => t.peerUserId === initialPeerUserId);
+            if (existing) {
+              setSelectedThreadId(existing.id);
+              setShowNew(false);
+              if (initialVideoId) {
+                setReplyInviteVideoId(initialVideoId);
+              }
+            } else {
+              setSelectedPeerId(initialPeerUserId);
+              if (initialVideoId) {
+                setNewInviteVideoId(initialVideoId);
+              }
+              setShowNew(true);
+            }
+          } else if (initialVideoId) {
+            setNewInviteVideoId(initialVideoId);
             setShowNew(true);
+            if (nextThreads.length > 0) {
+              setSelectedThreadId((curr) => curr || nextThreads[0].id);
+            }
           }
         } else if (nextThreads.length > 0) {
           setSelectedThreadId((curr) => curr || nextThreads[0].id);
@@ -85,7 +106,7 @@ export function DirectMessagesPanel({
     } finally {
       setLoading(false);
     }
-  }, [initialPeerUserId, myVideos.length]);
+  }, [initialPeerUserId, initialVideoId, myVideos.length]);
 
   useEffect(() => {
     void loadInbox();

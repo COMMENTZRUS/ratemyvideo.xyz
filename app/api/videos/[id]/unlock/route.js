@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 import { getVideoById } from "@/lib/db/repositories";
 import { redeemVideoAccessCode } from "@/lib/db/privateAccessRepositories";
@@ -17,14 +17,25 @@ const unlockSchema = z.object({
 
 export async function POST(req, context) {
   const session = await getSession();
-  if (!checkRateLimit(rateLimitKey(req, "rmv_vid_unlock", session?.userId || ""), 20, 60_000)) {
+  const { id } = await context.params;
+  const safeVideoId = String(id || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+
+  const [callerAllowed, perVideoCallerAllowed, perVideoGlobalAllowed] = await Promise.all([
+    checkRateLimitAsync(rateLimitKey(req, "rmv_vid_unlock", session?.userId || ""), 20, 60_000),
+    checkRateLimitAsync(
+      rateLimitKey(req, `rmv_vid_unlock_v:${safeVideoId}`, session?.userId || ""),
+      10,
+      60_000,
+    ),
+    checkRateLimitAsync(`rmv_vid_unlock_global:${safeVideoId}`, 60, 60_000),
+  ]);
+  if (!callerAllowed || !perVideoCallerAllowed || !perVideoGlobalAllowed) {
     return NextResponse.json(
       { error: "Too many unlock attempts. Please wait a minute and try again." },
       { status: 429 },
     );
   }
 
-  const { id } = await context.params;
   const video = await getVideoById(id);
   if (!video) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
@@ -39,7 +50,8 @@ export async function POST(req, context) {
     userId: session?.userId || "",
   });
   if (!result.ok) {
-    return NextResponse.json({ error: result.error }, { status: 403 });
+    const status = result.status === 401 || result.status === 403 ? result.status : 403;
+    return NextResponse.json({ error: result.error }, { status });
   }
 
   const jar = await cookies();

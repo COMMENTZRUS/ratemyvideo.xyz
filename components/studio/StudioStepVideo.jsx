@@ -30,6 +30,7 @@ export function StudioStepVideo({
   hasVideoReady,
   acceptFile,
   pickExistingVideo,
+  onVideoSourceReset = null,
   onContinue,
 }) {
   const [localPreviewUrl, setLocalPreviewUrl] = useState("");
@@ -99,6 +100,7 @@ export function StudioStepVideo({
           onClick={() => {
             setSourceMode("file");
             setSelectedExistingVideo(null);
+            onVideoSourceReset?.();
           }}
         >
           Upload Video File
@@ -112,6 +114,7 @@ export function StudioStepVideo({
             setSourceMode("youtube");
             setSelectedExistingVideo(null);
             setFile(null);
+            onVideoSourceReset?.();
           }}
         >
           YouTube Link
@@ -133,6 +136,7 @@ export function StudioStepVideo({
               value={youtubeInput}
               onChange={(e) => {
                 setSelectedExistingVideo(null);
+                onVideoSourceReset?.();
                 setYoutubeInput(e.target.value);
               }}
             />
@@ -178,6 +182,7 @@ export function StudioStepVideo({
                   onClick={() => {
                     setYoutubeInput("");
                     setYoutubeAuthor("");
+                    onVideoSourceReset?.();
                   }}
                 >
                   Clear link
@@ -222,6 +227,7 @@ export function StudioStepVideo({
               onClick={() => {
                 setFile(null);
                 setSelectedExistingVideo(null);
+                onVideoSourceReset?.();
                 if (fileInputRef.current) fileInputRef.current.value = "";
                 fileInputRef.current?.click();
               }}

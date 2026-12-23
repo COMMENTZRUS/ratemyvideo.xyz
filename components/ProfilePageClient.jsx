@@ -3,9 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { usePrivy } from "@privy-io/react-auth";
 import { SiteHeader } from "@/components/SiteHeader";
 import { DirectMessagesPanel } from "@/components/DirectMessagesPanel";
-import { clearWebDelegatedSession } from "@commentzrus/protocol-sdk/browser";
+import {
+  clearWatchdogPosts,
+  clearWebDelegatedSession,
+} from "@commentzrus/protocol-sdk/browser";
+
+const HAS_PRIVY = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
 
 function formatProfileHandle(userId) {
   const id = String(userId || "").trim();
@@ -13,6 +19,18 @@ function formatProfileHandle(userId) {
 }
 
 export function ProfilePageClient() {
+  if (!HAS_PRIVY) {
+    return <ProfilePageInner privy={null} />;
+  }
+  return <ProfilePagePrivy />;
+}
+
+function ProfilePagePrivy() {
+  const privy = usePrivy();
+  return <ProfilePageInner privy={privy} />;
+}
+
+function ProfilePageInner({ privy }) {
   const searchParams = useSearchParams();
   const initialPeer = searchParams?.get("dm") || "";
   const initialVideo = searchParams?.get("video") || "";
@@ -32,7 +50,10 @@ export function ProfilePageClient() {
     setSigningOut(true);
     try {
       clearWebDelegatedSession();
-      await fetch("/api/auth/session", { method: "DELETE", credentials: "include" });
+      await clearWatchdogPosts?.().catch(() => {});
+      await fetch("/api/auth/session", { method: "DELETE", credentials: "include" }).catch(() => {});
+      await privy?.logout?.().catch(() => {});
+      clearWebDelegatedSession();
       if (typeof window !== "undefined") {
         window.location.href = "/";
       }

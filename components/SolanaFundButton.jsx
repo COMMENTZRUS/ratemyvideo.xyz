@@ -25,6 +25,11 @@ import {
   waitForSolanaTxConfirmed,
 } from "@/lib/usdc/escrow";
 
+const IS_MAINNET_ENV = ["mainnet", "mainnet-beta"].includes(
+  String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").trim().toLowerCase(),
+);
+const DEFAULT_EVM_CHAIN_ID = IS_MAINNET_ENV ? 8453 : 84532;
+
 function formatSol(lamports) {
   const sol = Number(lamports || 0) / 1e9;
   if (sol === 0) return "0 SOL";
@@ -49,7 +54,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
   const [escrow, setEscrow] = useState(null);
   const [infoError, setInfoError] = useState("");
   const [selectedRail, setSelectedRail] = useState("solana_usdc"); // solana_usdc | evm_usdc | solana_privy
-  const [selectedEvmChainId, setSelectedEvmChainId] = useState(84532);
+  const [selectedEvmChainId, setSelectedEvmChainId] = useState(DEFAULT_EVM_CHAIN_ID);
   const [connectedSolana, setConnectedSolana] = useState("");
   const [connectedEvm, setConnectedEvm] = useState("");
   const [pendingTx, setPendingTx] = useState(null); // { signature, fromWallet, rail, chainId, network, tokenAddress }
@@ -82,13 +87,29 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
         } else {
           setEscrow(j);
           setInfoError("");
+          const solNetMainnet =
+            IS_MAINNET_ENV ||
+            ["mainnet", "mainnet-beta"].includes(String(j.solanaUsdc?.network || "").trim().toLowerCase());
+          const fallbackEvmChain = solNetMainnet ? 8453 : 84532;
           if (j.chainFamily === "evm") {
             setSelectedRail("evm_usdc");
-            setSelectedEvmChainId(Number(j.evmUsdc?.chainId || 84532));
-          } else if (j.asset === "SOL") {
-            setSelectedRail("solana_privy");
+            const parsedChainId = Number(j.evmUsdc?.chainId);
+            const validChainId =
+              Number.isInteger(parsedChainId) && EVM_CHAIN_CONFIG[parsedChainId]
+                ? parsedChainId
+                : fallbackEvmChain;
+            setSelectedEvmChainId(
+              solNetMainnet && (validChainId === 11155111 || validChainId === 84532)
+                ? 8453
+                : validChainId,
+            );
           } else {
-            setSelectedRail("solana_usdc");
+            setSelectedEvmChainId(fallbackEvmChain);
+            if (j.asset === "SOL") {
+              setSelectedRail("solana_privy");
+            } else {
+              setSelectedRail("solana_usdc");
+            }
           }
         }
       } catch (e) {
@@ -305,10 +326,16 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
       return;
     }
 
-    const chainId = Number(selectedEvmChainId || evmCfg.chainId || 84532);
-    const chainMeta = EVM_CHAIN_CONFIG[chainId] || EVM_CHAIN_CONFIG[84532];
+    const isSolMainnet =
+      IS_MAINNET_ENV ||
+      ["mainnet", "mainnet-beta"].includes(String(escrow?.solanaUsdc?.network || "").trim().toLowerCase());
+    const fallbackChainId = isSolMainnet ? 8453 : 84532;
+    const rawChainId = Number(selectedEvmChainId || evmCfg.chainId || fallbackChainId);
+    const effectiveChainId =
+      Number.isInteger(rawChainId) && EVM_CHAIN_CONFIG[rawChainId] ? rawChainId : fallbackChainId;
+    const chainMeta = EVM_CHAIN_CONFIG[effectiveChainId];
     const tokenAddress =
-      chainId === Number(evmCfg.chainId) && isValidEvmAddress(evmCfg.usdcAddress)
+      effectiveChainId === Number(evmCfg.chainId) && isValidEvmAddress(evmCfg.usdcAddress)
         ? evmCfg.usdcAddress
         : chainMeta.usdcAddress;
     const requiredMicroUsdc = centsToMicroUsdc(escrow.amountCents);
@@ -338,19 +365,50 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
         }
       }
 
-      // 2. Resolve EVM provider & switch chain
+      // 2. Resolve EVM provider & switch chain (never swallow chain-switch errors)
       let provider = null;
+      const hexChainId = `0x${effectiveChainId.toString(16)}`;
       if (privyEvmWallet && activeEvmAddress === privyEvmWallet.address && privyEvmWallet.getEthereumProvider) {
-        await privyEvmWallet.switchChain?.(chainId).catch(() => {});
+        if (privyEvmWallet.switchChain) {
+          try {
+            await privyEvmWallet.switchChain(effectiveChainId);
+          } catch (switchErr) {
+            throw new Error(
+              `Please switch your wallet to ${chainMeta.name} (chain ${effectiveChainId}) before sending USDC${switchErr?.message ? ` (${switchErr.message})` : ""}.`,
+            );
+          }
+        }
         provider = await privyEvmWallet.getEthereumProvider();
+        if (!privyEvmWallet.switchChain && provider?.request) {
+          try {
+            const currentHex = await provider.request({ method: "eth_chainId" }).catch(() => null);
+            if (!currentHex || Number.parseInt(String(currentHex), 16) !== effectiveChainId) {
+              await provider.request({
+                method: "wallet_switchEthereumChain",
+                params: [{ chainId: hexChainId }],
+              });
+            }
+          } catch (switchErr) {
+            throw new Error(
+              `Please switch your wallet to ${chainMeta.name} (chain ${effectiveChainId}) before sending USDC${switchErr?.message ? ` (${switchErr.message})` : ""}.`,
+            );
+          }
+        }
       } else if (typeof window !== "undefined" && window.ethereum) {
         provider = window.ethereum;
-        await provider
-          .request({
-            method: "wallet_switchEthereumChain",
-            params: [{ chainId: `0x${chainId.toString(16)}` }],
-          })
-          .catch(() => {});
+        try {
+          const currentHex = await provider.request({ method: "eth_chainId" }).catch(() => null);
+          if (!currentHex || Number.parseInt(String(currentHex), 16) !== effectiveChainId) {
+            await provider.request({
+              method: "wallet_switchEthereumChain",
+              params: [{ chainId: hexChainId }],
+            });
+          }
+        } catch (switchErr) {
+          throw new Error(
+            `Please switch your wallet to ${chainMeta.name} (chain ${effectiveChainId}) before sending USDC${switchErr?.message ? ` (${switchErr.message})` : ""}.`,
+          );
+        }
       }
       if (!provider) {
         throw new Error("Connect an EVM wallet (Privy or browser wallet) to send USDC.");
@@ -367,7 +425,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
         signature: String(txHash),
         fromWallet: activeEvmAddress,
         rail: "evm_usdc",
-        chainId,
+        chainId: effectiveChainId,
         tokenAddress,
       };
       setPendingTx(txInfo);
@@ -490,6 +548,9 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
   ).toFixed(2);
   const solUsdcReady = Boolean(escrow.solanaUsdc?.configured);
   const evmUsdcReady = Boolean(escrow.evmUsdc?.configured);
+  const isMainnetMode =
+    IS_MAINNET_ENV ||
+    ["mainnet", "mainnet-beta"].includes(String(escrow.solanaUsdc?.network || "").trim().toLowerCase());
 
   return (
     <div style={{ marginTop: "0.6rem" }}>
@@ -531,10 +592,14 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
             value={selectedEvmChainId}
             onChange={(e) => setSelectedEvmChainId(Number(e.target.value))}
           >
-            <option value={1}>Ethereum Mainnet (ERC20 USDC)</option>
             <option value={8453}>Base Mainnet (ERC20 USDC)</option>
-            <option value={11155111}>Ethereum Sepolia (Testnet USDC)</option>
-            <option value={84532}>Base Sepolia (Testnet USDC)</option>
+            <option value={1}>Ethereum Mainnet (ERC20 USDC)</option>
+            {!isMainnetMode ? (
+              <>
+                <option value={84532}>Base Sepolia (Testnet USDC)</option>
+                <option value={11155111}>Ethereum Sepolia (Testnet USDC)</option>
+              </>
+            ) : null}
           </select>
         </div>
       ) : null}

@@ -19,6 +19,11 @@ import { canonicalYouTubeWatchUrl, extractYouTubeVideoId } from "@/lib/videoSour
 const USDC_PRESETS = [10, 25, 50, 100];
 const TOP_PCT_PRESETS = [10, 20, 25, 50];
 const TOP_COUNT_PRESETS = [10, 20, 40, 100];
+const DEFAULT_SOLANA_NETWORK = ["mainnet", "mainnet-beta"].includes(
+  String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").trim().toLowerCase(),
+)
+  ? "mainnet-beta"
+  : "devnet";
 
 function titleFromFilename(filename) {
   return String(filename || "")
@@ -60,7 +65,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
   // Step 2: USDC bounty terms for commenters (3.5% platform fee)
   const [enableBounty, setEnableBounty] = useState(true);
   const [chainFamily, setChainFamily] = useState("solana"); // "solana" | "evm"
-  const [solanaNetwork, setSolanaNetwork] = useState("devnet");
+  const [solanaNetwork, setSolanaNetwork] = useState(DEFAULT_SOLANA_NETWORK);
   const [evmChainId, setEvmChainId] = useState(8453);
   const [bountyDollars, setBountyDollars] = useState(25);
   const [payoutRuleType, setPayoutRuleType] = useState("count"); // "percent" | "count"

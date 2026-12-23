@@ -1,10 +1,19 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 import { getPublicSolanaRpcUrl, getSolanaNetwork } from "@/lib/solana/config";
-import { getSolanaUsdcMint } from "@/lib/usdc/escrow";
+import {
+  centsToMicroUsdc,
+  getSolanaUsdcMint,
+  isProductionMainnetMode,
+  normalizeTxRef,
+  resolveCanonicalEvmUsdcConfig,
+  resolveCanonicalSolanaUsdcMint,
+  verifyEvmUsdcFundingTx,
+  verifySolanaUsdcFundingTx,
+} from "@/lib/usdc/escrow";
 import { EVM_CHAIN_CONFIG } from "@/lib/revenue/splitter";
 import {
   getTipSummary,
@@ -20,14 +29,14 @@ const postSchema = z.object({
   chainFamily: z.enum(["solana", "evm"]),
   network: z.string().trim().max(32).optional().default(""),
   chainId: z.number().int().optional().nullable(),
-  fromWallet: z.string().trim().max(128).optional().default(""),
+  fromWallet: z.string().trim().min(20, "Sender wallet address is required").max(128),
   toWallet: z.string().trim().min(20).max(128),
   txRef: z.string().trim().min(10).max(140),
   note: z.string().trim().max(280).optional().default(""),
 });
 
 export async function GET(req) {
-  if (!checkRateLimit(rateLimitKey(req, "rmv_tips_get"), 120, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_tips_get"), 120, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 
@@ -42,6 +51,18 @@ export async function GET(req) {
   ]);
 
   const solNet = getSolanaNetwork();
+  const mainnetOnly = isProductionMainnetMode();
+  const evmRails = mainnetOnly
+    ? {
+        base: EVM_CHAIN_CONFIG[8453],
+        ethereum: EVM_CHAIN_CONFIG[1],
+      }
+    : {
+        base: EVM_CHAIN_CONFIG[8453],
+        ethereum: EVM_CHAIN_CONFIG[1],
+        baseSepolia: EVM_CHAIN_CONFIG[84532],
+      };
+
   return NextResponse.json({
     wallets,
     summary,
@@ -51,18 +72,15 @@ export async function GET(req) {
         rpcUrl: getPublicSolanaRpcUrl(),
         usdcMint: getSolanaUsdcMint(solNet),
       },
-      evm: {
-        base: EVM_CHAIN_CONFIG[8453],
-        ethereum: EVM_CHAIN_CONFIG[1],
-        baseSepolia: EVM_CHAIN_CONFIG[84532],
-      },
+      evm: evmRails,
     },
   });
 }
 
 export async function POST(req) {
   const session = await getSession();
-  if (!checkRateLimit(rateLimitKey(req, "rmv_tips_post", session?.userId || ""), 30, 60_000)) {
+  const authenticatedUserId = session?.userId ? String(session.userId) : "";
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_tips_post", authenticatedUserId), 30, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 
@@ -70,29 +88,94 @@ export async function POST(req) {
   if (!parsed.ok) return parsed.response;
   const body = parsed.data;
 
+  if (authenticatedUserId && authenticatedUserId === body.toUserId) {
+    return NextResponse.json({ error: "You cannot tip your own account." }, { status: 400 });
+  }
+
   // Ensure toWallet matches the recipient's registered claimable wallet
   const wallets = await resolveRecipientTipWallets(body.toUserId);
   const expectedWallet =
     body.chainFamily === "solana" ? wallets.solanaWallet : wallets.evmWallet;
-  if (!expectedWallet || expectedWallet.toLowerCase() !== body.toWallet.toLowerCase()) {
+  const walletMatches =
+    body.chainFamily === "solana"
+      ? Boolean(expectedWallet && expectedWallet === body.toWallet.trim())
+      : Boolean(expectedWallet && expectedWallet.toLowerCase() === body.toWallet.trim().toLowerCase());
+  if (!walletMatches) {
     return NextResponse.json(
       { error: "Destination wallet does not match the recipient's configured payout address." },
       { status: 400 },
     );
   }
 
+  const minMicroUsdc = centsToMicroUsdc(body.amountCents);
+  const normalizedTxRef = normalizeTxRef(body.txRef, body.chainFamily);
+
+  let verifiedTxRef = normalizedTxRef;
+  let verifiedFromWallet = body.fromWallet.trim();
+  let resolvedNetwork = "";
+  let resolvedChainId = null;
+
+  if (body.chainFamily === "solana") {
+    const requestedNet = body.network || (getSolanaNetwork() === "mainnet-beta" ? "mainnet-beta" : "devnet");
+    const canonicalSol = resolveCanonicalSolanaUsdcMint(requestedNet);
+    if (!canonicalSol.ok) {
+      return NextResponse.json({ error: canonicalSol.error }, { status: 400 });
+    }
+    const verified = await verifySolanaUsdcFundingTx({
+      signature: normalizedTxRef,
+      fromWallet: body.fromWallet,
+      toTreasury: expectedWallet,
+      minMicroUsdc,
+      network: canonicalSol.network,
+    });
+    if (!verified.ok) {
+      return NextResponse.json(
+        { error: verified.error || "On-chain Solana USDC tip verification failed." },
+        { status: 400 },
+      );
+    }
+    verifiedTxRef = verified.signature;
+    verifiedFromWallet = verified.fromWallet || body.fromWallet.trim();
+    resolvedNetwork = verified.network;
+    resolvedChainId = null;
+  } else {
+    const targetChainId = Number(body.chainId || (isProductionMainnetMode() ? 8453 : 84532));
+    const canonicalEvm = resolveCanonicalEvmUsdcConfig(targetChainId);
+    if (!canonicalEvm.ok) {
+      return NextResponse.json({ error: canonicalEvm.error }, { status: 400 });
+    }
+    const verified = await verifyEvmUsdcFundingTx({
+      txHash: normalizedTxRef,
+      fromWallet: body.fromWallet,
+      toTreasury: expectedWallet,
+      minMicroUsdc,
+      chainId: canonicalEvm.chainId,
+    });
+    if (!verified.ok) {
+      return NextResponse.json(
+        { error: verified.error || "On-chain EVM USDC tip verification failed." },
+        { status: 400 },
+      );
+    }
+    verifiedTxRef = verified.txHash;
+    verifiedFromWallet = verified.fromWallet || body.fromWallet.trim().toLowerCase();
+    resolvedNetwork = "";
+    resolvedChainId = verified.chainId;
+  }
+
   const result = await recordUsdcTip({
-    fromUserId: session?.userId || "",
+    // Strictly bind fromUserId to the authenticated server session (never client-supplied)
+    fromUserId: authenticatedUserId,
     toUserId: body.toUserId,
     videoId: body.videoId,
     reviewId: body.reviewId,
     amountCents: body.amountCents,
     chainFamily: body.chainFamily,
-    network: body.network,
-    chainId: body.chainId,
-    fromWallet: body.fromWallet,
+    network: resolvedNetwork,
+    chainId: resolvedChainId,
+    fromWallet: verifiedFromWallet,
     toWallet: expectedWallet,
-    txRef: body.txRef,
+    txRef: verifiedTxRef,
     note: body.note,
   });
 

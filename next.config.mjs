@@ -1,18 +1,36 @@
 /** @type {import('next').NextConfig} */
-const commentProtocolOrigin =
+function canonicalizeCommentProtocolOrigin(raw) {
+  const value = String(raw || "https://www.commentprotocol.com").trim().replace(/\/$/, "");
+  try {
+    const parsed = new URL(value);
+    if (parsed.hostname === "commentprotocol.com") {
+      parsed.hostname = "www.commentprotocol.com";
+    }
+    return parsed.origin;
+  } catch {
+    return "https://www.commentprotocol.com";
+  }
+}
+
+const commentProtocolOrigin = canonicalizeCommentProtocolOrigin(
   process.env.COMMENT_PROTOCOL_API_URL ||
-  process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL ||
-  "https://www.commentprotocol.com";
+    process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL ||
+    "https://www.commentprotocol.com",
+);
+
+const commentProtocolOrigins = [
+  ...new Set([commentProtocolOrigin, "https://www.commentprotocol.com", "https://commentprotocol.com"]),
+].join(" ");
 
 const cspHeader = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.commentprotocol.com https://commentprotocol.com https://auth.privy.io https://challenges.cloudflare.com",
+  `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${commentProtocolOrigins} https://auth.privy.io https://challenges.cloudflare.com`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: https:",
   "font-src 'self' data: https:",
   "connect-src 'self' https: wss:",
-  "frame-src 'self' https://www.commentprotocol.com https://commentprotocol.com https://www.youtube.com https://www.youtube-nocookie.com https://auth.privy.io https://accounts.google.com https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com",
+  `frame-src 'self' ${commentProtocolOrigins} https://www.youtube.com https://www.youtube-nocookie.com https://auth.privy.io https://accounts.google.com https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self' https://auth.privy.io https://accounts.google.com",
@@ -46,14 +64,6 @@ const nextConfig = {
         has: [{ type: "host", value: "www.ratemy.video" }],
         destination: "https://ratemyvideo.xyz/:path*",
         permanent: true,
-      },
-    ];
-  },
-  async rewrites() {
-    return [
-      {
-        source: "/api/comment-protocol/:path*",
-        destination: `${commentProtocolOrigin.replace(/\/$/, "")}/:path*`,
       },
     ];
   },

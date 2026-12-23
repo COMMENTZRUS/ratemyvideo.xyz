@@ -47,19 +47,25 @@ export function LatestCutsShowcase({
             const ytId = extractYouTubeVideoId(v.blob_url);
             return (
               <article key={v.id} className={styles.videoCard}>
-                <div className={styles.thumbWrap} onClick={() => openWatchVideo(v)}>
+                <button
+                  type="button"
+                  className={styles.thumbWrap}
+                  style={{ width: "100%", padding: 0, border: 0, display: "block", textAlign: "left" }}
+                  aria-label={`Watch ${v.title || "video"}`}
+                  onClick={() => openWatchVideo(v)}
+                >
                   {ytId ? (
                     <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} />
                   ) : v.blob_url ? (
                     <video className={styles.thumbVideo} src={v.blob_url} muted playsInline preload="metadata" />
                   ) : null}
                   {ytId ? <span className={styles.ytBadge}>YouTube</span> : null}
-                  <div className={styles.thumbPlay}>
+                  <span className={styles.thumbPlay}>
                     <span className={styles.playCircle} aria-hidden="true">
                       ▶
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </button>
                 <div className={styles.cardBody}>
                   <h3 className={styles.cardTitle}>{v.title}</h3>
                   {v.creator_handle ? <div className={styles.cardMeta}>by {v.creator_handle}</div> : null}
@@ -137,9 +143,9 @@ export function StudioWatchView({
               </button>
               <Link
                 href={`/videos/${encodeURIComponent(activeWatchVideo.id)}`}
-                className={`${styles.btnSecondary} ${styles.btnSm}`}
+                className={`${styles.btnPrimary} ${styles.btnSm}`}
               >
-                Full page ↗
+                Open Prize Pool &amp; Comment →
               </Link>
               {myVideoIdSet.has(activeWatchVideo.id) ? (
                 confirmDeleteVideoId === activeWatchVideo.id ? (
@@ -233,19 +239,25 @@ export function StudioWatchView({
             const ytId = extractYouTubeVideoId(v.blob_url);
             return (
               <article key={v.id} className={styles.videoCard}>
-                <div className={styles.thumbWrap} onClick={() => openWatchVideo(v)}>
+                <button
+                  type="button"
+                  className={styles.thumbWrap}
+                  style={{ width: "100%", padding: 0, border: 0, display: "block", textAlign: "left" }}
+                  aria-label={`Watch ${v.title || "video"}`}
+                  onClick={() => openWatchVideo(v)}
+                >
                   {ytId ? (
                     <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} />
                   ) : v.blob_url ? (
                     <video className={styles.thumbVideo} src={v.blob_url} muted playsInline preload="metadata" />
                   ) : null}
                   {ytId ? <span className={styles.ytBadge}>YouTube</span> : null}
-                  <div className={styles.thumbPlay}>
+                  <span className={styles.thumbPlay}>
                     <span className={styles.playCircle} aria-hidden="true">
                       ▶
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </button>
                 <div className={styles.cardBody}>
                   <h3 className={styles.cardTitle}>{v.title}</h3>
                   {v.creator_handle ? <div className={styles.cardMeta}>by {v.creator_handle}</div> : null}

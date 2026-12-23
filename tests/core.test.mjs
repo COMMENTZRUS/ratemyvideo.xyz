@@ -74,8 +74,18 @@ import {
   verifyPrivateVideoUnlockToken,
 } from "../lib/rmv/accessCodes.js";
 import { getStore } from "../lib/db/memoryStore.js";
-import { getReviewVotesSummary, toggleReviewVote } from "../lib/db/repositories.js";
+import {
+  deleteVideoForUser,
+  getReviewVotesSummary,
+  listOpenReviewRequestsForReviewer,
+  toggleReviewVote,
+} from "../lib/db/repositories.js";
 import { listPublicVideos, updateVideoMeta } from "../lib/db/platformRepositories.js";
+import {
+  fundBountyEscrow,
+  isTxRefUsed,
+  saveCreatorReviewRanking,
+} from "../lib/db/settlementRepositories.js";
 import {
   createVideoAccessCodes,
   hasUserVideoAccessGrant,
@@ -118,6 +128,9 @@ import {
   createAssociatedTokenAccountIdempotentInstruction,
   createSplTransferCheckedInstruction,
   deriveAssociatedTokenAddress,
+  normalizeTxRef,
+  resolveCanonicalEvmUsdcConfig,
+  resolveCanonicalSolanaUsdcMint,
   encodeErc20BalanceOfCall,
   encodeErc20TransferCall,
   formatMicroUsdc,
@@ -548,7 +561,7 @@ describe("Comment Protocol developer embed builder & video link targets", () => 
 
   it("validates trusted embed origins and rejects untrusted postMessage origins", () => {
     assert.equal(resolveCommentProtocolEmbedOrigin("https://evil.example"), "https://www.commentprotocol.com");
-    assert.equal(resolveCommentProtocolEmbedOrigin("https://commentprotocol.com"), "https://commentprotocol.com");
+    assert.equal(resolveCommentProtocolEmbedOrigin("https://commentprotocol.com"), "https://www.commentprotocol.com");
     assert.equal(resolveCommentProtocolEmbedOrigin("http://localhost:3000"), "http://localhost:3000");
 
     assert.equal(isTrustedEmbedMessageOrigin("https://www.commentprotocol.com"), true);
@@ -1147,5 +1160,189 @@ describe("Comment Protocol 3-phase ZK rollup parity", () => {
     assert.equal(ext.solanaTx, "5SolCommitSig");
     assert.equal(ext.arweaveTxId, "X".repeat(43));
     assert.equal(ext.forceIncludeTxSig, "5ForceIncludeSig");
+  });
+});
+
+describe("Audit Waves 1 + 2 security, treasury & privacy regressions", () => {
+  it("enforces EVM chainId config, canonical USDC allowlists, explorer URLs, and expanded program-ID blocking", () => {
+    for (const [idStr, cfg] of Object.entries(EVM_CHAIN_CONFIG)) {
+      assert.equal(cfg.chainId, Number(idStr));
+    }
+    assert.ok(
+      buildTipExplorerUrl({ chainFamily: "evm", chainId: 1, txRef: "0xabc" }).includes("etherscan.io"),
+    );
+    assert.equal(isClaimableSolanaWallet("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"), false);
+    assert.equal(isClaimableSolanaWallet("Vote111111111111111111111111111111111111111"), false);
+    assert.equal(
+      normalizeTxRef("0xAbCdEf1234567890abcdef1234567890abcdef1234567890abcdef1234567890", "evm"),
+      "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+    );
+
+    const prevNet = process.env.NEXT_PUBLIC_SOLANA_NETWORK;
+    try {
+      process.env.NEXT_PUBLIC_SOLANA_NETWORK = "mainnet-beta";
+      assert.equal(resolveCanonicalEvmUsdcConfig(84532).ok, false);
+      assert.equal(resolveCanonicalSolanaUsdcMint("devnet").ok, false);
+      const solMain = resolveCanonicalSolanaUsdcMint("mainnet-beta");
+      assert.equal(solMain.ok, true);
+      assert.equal(solMain.usdcMint, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+      const baseMain = resolveCanonicalEvmUsdcConfig(8453);
+      assert.equal(baseMain.ok, true);
+      assert.equal(baseMain.chainId, 8453);
+    } finally {
+      if (prevNet === undefined) delete process.env.NEXT_PUBLIC_SOLANA_NETWORK;
+      else process.env.NEXT_PUBLIC_SOLANA_NETWORK = prevNet;
+    }
+  });
+
+  it("blocks TOCTOU bounty amount swap, EVM case-replay, cascade-delete of funded videos, and settlement_partial re-ranking", async () => {
+    const db = getStore();
+    const creatorId = "usr_wave1_creator";
+    const vidId = "vid_wave1_funded";
+    const reqId = "req_wave1_funded";
+    const btyId = "bty_wave1_funded";
+    db.videos.push({
+      id: vidId,
+      userId: creatorId,
+      user_id: creatorId,
+      title: "Funded Cut",
+      is_public: true,
+      isPublic: true,
+      visibility: "public",
+      require_access_code: false,
+      createdAt: new Date().toISOString(),
+    });
+    db.reviewRequests.push({
+      id: reqId,
+      videoId: vidId,
+      video_id: vidId,
+      userId: creatorId,
+      user_id: creatorId,
+      status: "open",
+      reviewerTarget: 10,
+      createdAt: new Date().toISOString(),
+    });
+    db.bounties.push({
+      id: btyId,
+      reviewRequestId: reqId,
+      review_request_id: reqId,
+      creatorUserId: creatorId,
+      creator_user_id: creatorId,
+      amountCents: 2500,
+      amount_cents: 2500,
+      status: "listed",
+      asset: "USDC",
+      chain_family: "evm",
+      chain_id: 8453,
+      createdAt: new Date().toISOString(),
+    });
+
+    // Wrong expectedAmountCents (TOCTOU swap) must fail
+    const toctou = await fundBountyEscrow({
+      reviewRequestId: reqId,
+      creatorUserId: creatorId,
+      bountyId: btyId,
+      expectedAmountCents: 100,
+      txRef: "0xAaBbCcDdEeFf00112233445566778899AaBbCcDdEeFf00112233445566778899",
+      rail: "evm_usdc",
+      metadata: { fromWallet: "0x1111111111111111111111111111111111111111", chainId: 8453 },
+    });
+    assert.equal(toctou.ok, false);
+
+    // Exact match succeeds and records lowercase tx_ref in spentTxRefs
+    const funded = await fundBountyEscrow({
+      reviewRequestId: reqId,
+      creatorUserId: creatorId,
+      bountyId: btyId,
+      expectedAmountCents: 2500,
+      txRef: "0xAaBbCcDdEeFf00112233445566778899AaBbCcDdEeFf00112233445566778899",
+      rail: "evm_usdc",
+      metadata: { fromWallet: "0x1111111111111111111111111111111111111111", chainId: 8453 },
+    });
+    assert.equal(funded.ok, true);
+
+    // Mixed-case EVM txRef replay must be detected as used
+    assert.equal(
+      await isTxRefUsed("0xaabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"),
+      true,
+    );
+
+    // Deleting a video with a funded bounty must be blocked with 409 Conflict
+    const delRes = await deleteVideoForUser(vidId, creatorId);
+    assert.equal(delRes.ok, false);
+    assert.equal(delRes.status, 409);
+
+    // Ranking edits must be blocked when bounty is settlement_partial
+    const bty = db.bounties.find((b) => b.id === btyId);
+    bty.status = "settlement_partial";
+    const rankRes = await saveCreatorReviewRanking({
+      requestId: reqId,
+      creatorUserId: creatorId,
+      orderedReviewIds: ["rev_any"],
+    });
+    assert.equal(rankRes.ok, false);
+  });
+
+  it("enforces privacy gates on open reviewer queue, earmarked codes, and strict Arweave URLs", async () => {
+    const db = getStore();
+    const creatorId = "usr_priv_owner_w1";
+    const viewerId = "usr_priv_viewer_w1";
+    const privVidId = "vid_priv_queue_w1";
+    const privReqId = "req_priv_queue_w1";
+
+    db.videos.push({
+      id: privVidId,
+      userId: creatorId,
+      user_id: creatorId,
+      title: "Secret Unreleased Cut",
+      blobUrl: "https://youtu.be/dQw4w9WgXcQ",
+      blob_url: "https://youtu.be/dQw4w9WgXcQ",
+      is_public: false,
+      isPublic: false,
+      visibility: "private",
+      require_access_code: true,
+      requireAccessCode: true,
+      createdAt: new Date().toISOString(),
+    });
+    db.reviewRequests.push({
+      id: privReqId,
+      videoId: privVidId,
+      video_id: privVidId,
+      userId: creatorId,
+      user_id: creatorId,
+      status: "open",
+      reviewerTarget: 5,
+      createdAt: new Date().toISOString(),
+    });
+
+    // Private/code-gated video must NEVER leak into open reviewer queue
+    const openList = await listOpenReviewRequestsForReviewer(viewerId, 100);
+    assert.equal(
+      openList.some((r) => r.id === privReqId || r.video_id === privVidId),
+      false,
+    );
+
+    // Recipient-earmarked access code must reject unauthenticated callers (401)
+    const minted = await createVideoAccessCodes({
+      videoId: privVidId,
+      creatorUserId: creatorId,
+      count: 1,
+      recipientUserId: viewerId,
+    });
+    assert.equal(minted.ok, true);
+    const anonRedeem = await redeemVideoAccessCode({
+      videoId: privVidId,
+      code: minted.codes[0].code,
+      userId: "",
+    });
+    assert.equal(anonRedeem.ok, false);
+    assert.equal(anonRedeem.status, 401);
+
+    // Strict Arweave URL validation blocks subpaths, query strings, and credentials
+    const validId = "B".repeat(43);
+    assert.equal(safeArweaveUrl("", `https://arweave.net/${validId}`), `https://arweave.net/${validId}`);
+    assert.equal(safeArweaveUrl("", `https://arweave.net/${validId}/phish.html`), null);
+    assert.equal(safeArweaveUrl("", `https://arweave.net/${validId}?x=1`), null);
+    assert.equal(safeArweaveUrl("", `https://user:pass@arweave.net/${validId}`), null);
   });
 });

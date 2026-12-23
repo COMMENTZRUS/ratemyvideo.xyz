@@ -30,6 +30,7 @@ import {
   mintStudioAccessCode,
   preconnectChosenWallet,
   publishStudioVideoLink,
+  verifyStudioBountyDeposit,
 } from "@/components/studio/studioFunding";
 import { useStudioAuthAndVideos } from "@/components/studio/useStudioAuthAndVideos";
 import { StudioStepVideo } from "@/components/studio/StudioStepVideo";
@@ -102,14 +103,29 @@ function V2StudioInner({
   // Publishing progress & draft funding gate
   const [busyStage, setBusyStage] = useState("");
   const [uploadPct, setUploadPct] = useState(0);
-  const [draftRequestId, setDraftRequestId] = useState("");
+  // Structured draft campaign bound to a specific video + parameters to prevent stale reuse
+  const [draftCampaign, setDraftCampaign] = useState(null); // { requestId, videoId, goals, reviewMode, reviewerTarget }
+  // Persisted on-chain tx awaiting server verification so retries never double-charge the wallet
+  const [pendingFundTx, setPendingFundTx] = useState(null); // { requestId, signature, fromWallet, rail, chainId, network, tokenAddress }
   const [walletPickerOpen, setWalletPickerOpen] = useState(false);
   const [published, setPublished] = useState(null);
   const [bountyRefreshKey, setBountyRefreshKey] = useState(0);
 
+  const clearDraftState = useCallback(() => {
+    setDraftCampaign(null);
+    setPendingFundTx(null);
+  }, []);
+
   const handleVideoDeletedCleanup = useCallback((videoId) => {
     setSelectedExistingVideo((curr) => (curr?.id === videoId ? null : curr));
     setPublished((curr) => (curr?.video?.id === videoId ? null : curr));
+    setDraftCampaign((curr) => {
+      if (curr?.videoId === videoId) {
+        setPendingFundTx((ptx) => (ptx?.requestId === curr.requestId ? null : ptx));
+        return null;
+      }
+      return curr;
+    });
   }, []);
 
   const auth = useStudioAuthAndVideos({
@@ -123,6 +139,7 @@ function V2StudioInner({
 
   function acceptFile(picked) {
     if (!picked) return;
+    clearDraftState();
     setSelectedExistingVideo(null);
     setYoutubeInput("");
     setSourceMode("file");
@@ -131,6 +148,9 @@ function V2StudioInner({
   }
 
   function pickExistingVideo(vid) {
+    if (vid?.id !== selectedExistingVideo?.id) {
+      clearDraftState();
+    }
     setFile(null);
     setYoutubeInput("");
     setSelectedExistingVideo(vid);
@@ -194,7 +214,14 @@ function V2StudioInner({
       auth.flash("error", "Minimum USDC bounty is $1.00 (or choose Free).");
       return;
     }
-    if (grossCents >= 100) {
+    // If an on-chain deposit was already broadcast for this draft, verify it instead of prompting a second transfer
+    const hasPendingDepositForDraft = Boolean(
+      pendingFundTx?.signature &&
+        draftCampaign?.requestId &&
+        pendingFundTx.requestId === draftCampaign.requestId &&
+        (!selectedExistingVideo?.id || draftCampaign.videoId === selectedExistingVideo.id),
+    );
+    if (grossCents >= 100 && !hasPendingDepositForDraft) {
       auth.flash("", "");
       setWalletPickerOpen(true);
       return;
@@ -235,39 +262,76 @@ function V2StudioInner({
         if (uploadedNewFile) setFile(null);
       }
 
-      let requestId = draftRequestId;
+      const currentGoals = prompt.trim() || selectedRule.label;
+      const hasPendingForVideo = Boolean(
+        pendingFundTx?.signature &&
+          draftCampaign?.requestId &&
+          draftCampaign.requestId === pendingFundTx.requestId &&
+          draftCampaign.videoId === targetVideo.id,
+      );
+      const canReuseDraft =
+        hasPendingForVideo ||
+        Boolean(
+          draftCampaign?.requestId &&
+            draftCampaign.videoId === targetVideo.id &&
+            draftCampaign.goals === currentGoals &&
+            draftCampaign.reviewMode === reviewMode &&
+            draftCampaign.reviewerTarget === selectedRule.count,
+        );
+
+      let requestId = canReuseDraft ? draftCampaign.requestId : "";
       if (!requestId) {
+        setPendingFundTx(null);
         setBusyStage("Preparing campaign…");
         setUploadPct(88);
         requestId = await createStudioReviewRequest({
           videoId: targetVideo.id,
-          goals: prompt.trim() || selectedRule.label,
+          goals: currentGoals,
           reviewerTarget: selectedRule.count,
           reviewMode,
         });
-        setDraftRequestId(requestId);
+        setDraftCampaign({
+          requestId,
+          videoId: targetVideo.id,
+          goals: currentGoals,
+          reviewMode,
+          reviewerTarget: selectedRule.count,
+        });
       }
 
       let fundedTxRef = "";
       if (grossCents >= 100) {
-        fundedTxRef = await fundStudioBountyOnChain({
-          requestId,
-          grossCents,
-          selectedRail,
-          selectedRule,
-          selectedSplit,
-          splitMode,
-          walletChoice,
-          solanaWallets,
-          evmWallets,
-          signAndSendTransaction,
-          setBusyStage,
-          setUploadPct,
-        });
+        if (hasPendingForVideo) {
+          fundedTxRef = await verifyStudioBountyDeposit(pendingFundTx, {
+            setBusyStage,
+            setUploadPct,
+          });
+        } else {
+          fundedTxRef = await fundStudioBountyOnChain({
+            requestId,
+            grossCents,
+            selectedRail,
+            selectedRule,
+            selectedSplit,
+            splitMode,
+            walletChoice,
+            solanaWallets,
+            evmWallets,
+            signAndSendTransaction,
+            pendingFundTx: pendingFundTx?.requestId === requestId ? pendingFundTx : null,
+            onTxBroadcast: (tx) => setPendingFundTx(tx),
+            setBusyStage,
+            setUploadPct,
+          });
+        }
+        setPendingFundTx(null);
       }
 
       await finalizeAndPublish(targetVideo, requestId, Boolean(grossCents >= 100), fundedTxRef);
     } catch (err) {
+      if (err?.pendingFundTx) {
+        setPendingFundTx(err.pendingFundTx);
+      }
       setBountyRefreshKey((k) => k + 1);
       auth.flash("error", err?.message || "Funding or publishing failed.");
     } finally {
@@ -277,6 +341,9 @@ function V2StudioInner({
   }
 
   async function finalizeAndPublish(targetVideo, requestId, isFunded, fundedTxRef = "") {
+    if (!targetVideo?.id) {
+      throw new Error("Video selection is missing — pick or upload your video again.");
+    }
     const { isPublicLink, codeGated, initialCodes } = await publishStudioVideoLink({
       videoId: targetVideo.id,
       visibility,
@@ -305,7 +372,7 @@ function V2StudioInner({
       railLabel: selectedRail.label,
       ruleLabel: `${selectedRule.label} · ${selectedSplit.label}`,
     });
-    setDraftRequestId("");
+    clearDraftState();
     setBountyRefreshKey((k) => k + 1);
     setStep(3);
     auth.flash(
@@ -327,7 +394,7 @@ function V2StudioInner({
     setFile(null);
     setYoutubeInput("");
     setSelectedExistingVideo(null);
-    setDraftRequestId("");
+    clearDraftState();
     setTitle("");
     setPrompt("");
     setPublished(null);
@@ -444,49 +511,75 @@ function V2StudioInner({
                 hasVideoReady={hasVideoReady}
                 acceptFile={acceptFile}
                 pickExistingVideo={pickExistingVideo}
+                onVideoSourceReset={clearDraftState}
                 onContinue={handleContinueToStep2}
               />
             ) : null}
 
             {step === 2 ? (
-              <StudioStepBounty
-                visibility={visibility}
-                setVisibility={setVisibility}
-                requireAccessCode={requireAccessCode}
-                setRequireAccessCode={setRequireAccessCode}
-                bountyDollars={bountyDollars}
-                setBountyDollars={setBountyDollars}
-                customAmount={customAmount}
-                setCustomAmount={setCustomAmount}
-                railId={railId}
-                setRailId={setRailId}
-                ruleId={ruleId}
-                setRuleId={setRuleId}
-                splitMode={splitMode}
-                setSplitMode={setSplitMode}
-                grossCents={grossCents}
-                feeSplit={feeSplit}
-                selectedRail={selectedRail}
-                selectedRule={selectedRule}
-                selectedSplit={selectedSplit}
-                payoutPreview={payoutPreview}
-                busyStage={busyStage}
-                uploadPct={uploadPct}
-                draftRequestId={draftRequestId}
-                selectedExistingVideo={selectedExistingVideo}
-                hasPrivy={hasPrivy}
-                bountyRefreshKey={bountyRefreshKey}
-                sessionUser={auth.sessionUser}
-                syncingAuth={auth.syncingAuth}
-                onBack={() => setStep(1)}
-                onSubmit={handlePublish}
-                onDraftFunded={() => {
-                  void finalizeAndPublish(selectedExistingVideo, draftRequestId, true).catch((e) =>
-                    auth.flash("error", e?.message || "Could not finish publishing."),
-                  );
-                }}
-                flash={auth.flash}
-              />
+              <>
+                {pendingFundTx?.signature && draftCampaign?.requestId === pendingFundTx.requestId ? (
+                  <div className={styles.fundBox} style={{ marginBottom: "0.85rem" }}>
+                    <p style={{ margin: "0 0 0.5rem", fontSize: "0.84rem", fontWeight: 700, color: "#153a52" }}>
+                      Deposit broadcast ({pendingFundTx.signature.slice(0, 10)}…) — verify it without paying twice:
+                    </p>
+                    <button
+                      type="button"
+                      className={styles.btnPrimary}
+                      disabled={Boolean(busyStage)}
+                      onClick={() => void executePublishFlow(null)}
+                    >
+                      {busyStage || "Retry verification & publish →"}
+                    </button>
+                  </div>
+                ) : null}
+                <StudioStepBounty
+                  visibility={visibility}
+                  setVisibility={setVisibility}
+                  requireAccessCode={requireAccessCode}
+                  setRequireAccessCode={setRequireAccessCode}
+                  bountyDollars={bountyDollars}
+                  setBountyDollars={setBountyDollars}
+                  customAmount={customAmount}
+                  setCustomAmount={setCustomAmount}
+                  railId={railId}
+                  setRailId={setRailId}
+                  ruleId={ruleId}
+                  setRuleId={setRuleId}
+                  splitMode={splitMode}
+                  setSplitMode={setSplitMode}
+                  grossCents={grossCents}
+                  feeSplit={feeSplit}
+                  selectedRail={selectedRail}
+                  selectedRule={selectedRule}
+                  selectedSplit={selectedSplit}
+                  payoutPreview={payoutPreview}
+                  busyStage={busyStage}
+                  uploadPct={uploadPct}
+                  draftRequestId={draftCampaign?.requestId || ""}
+                  selectedExistingVideo={selectedExistingVideo}
+                  hasPrivy={hasPrivy}
+                  bountyRefreshKey={bountyRefreshKey}
+                  sessionUser={auth.sessionUser}
+                  syncingAuth={auth.syncingAuth}
+                  onBack={() => setStep(1)}
+                  onSubmit={handlePublish}
+                  onDraftFunded={() => {
+                    const activeVideo =
+                      selectedExistingVideo ||
+                      auth.myVideos.find((v) => v.id === draftCampaign?.videoId) ||
+                      (draftCampaign?.videoId ? { id: draftCampaign.videoId, title } : null);
+                    if (!activeVideo?.id || !draftCampaign?.requestId) {
+                      auth.flash("error", "Video draft was cleared — select your video again to finish publishing.");
+                      return;
+                    }
+                    void finalizeAndPublish(activeVideo, draftCampaign.requestId, true).catch((e) =>
+                      auth.flash("error", e?.message || "Could not finish publishing."),
+                    );
+                  }}
+                  flash={auth.flash}
+                />
+              </>
             ) : null}
 
             {step === 3 && published ? (

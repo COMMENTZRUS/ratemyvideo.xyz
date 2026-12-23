@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { computeTargetHashAsync } from "@commentzrus/protocol-sdk/browser";
 import { verifyProtocolTreeLocally } from "@/lib/commentProtocol/adapter";
-import { getRmvAppId, safeArweaveUrl } from "@/lib/commentProtocol/constants";
+import {
+  getRmvAppId,
+  loadCustomIndexerOrigin,
+  safeArweaveUrl,
+} from "@/lib/commentProtocol/constants";
 import { ForceIncludeWatchdogBar } from "@/components/ForceIncludeWatchdogBar";
 import {
   buildDomainEmbedSrc,
@@ -40,6 +44,7 @@ function ProtocolCommentCard({ node, depth = 0 }) {
   const cleanForceTx = typeof node.forceIncludeTxSig === "string" ? node.forceIncludeTxSig.trim() : "";
   const isForceIncluded = node.source === "solana_force_include" || Boolean(cleanForceTx);
   const localVer = node.localVerification || null;
+  const isTampered = localVer?.status === "tampered";
 
   return (
     <div
@@ -49,7 +54,7 @@ function ProtocolCommentCard({ node, depth = 0 }) {
         padding: "0.75rem 0.9rem",
         borderRadius: 14,
         border:
-          localVer?.status === "tampered"
+          isTampered
             ? "1px solid rgba(220, 38, 38, 0.45)"
             : "1px solid rgba(108, 152, 178, 0.22)",
         background: "rgba(255, 255, 255, 0.95)",
@@ -77,7 +82,7 @@ function ProtocolCommentCard({ node, depth = 0 }) {
           >
             ✓ Verified locally
           </span>
-        ) : localVer?.status === "tampered" ? (
+        ) : isTampered ? (
           <span
             className="badge badge--warn"
             title={localVer.summary}
@@ -85,8 +90,16 @@ function ProtocolCommentCard({ node, depth = 0 }) {
           >
             ⚠ Unverified
           </span>
+        ) : localVer?.status === "legacy" ? (
+          <span
+            className="badge"
+            title={localVer.summary || "Unsigned legacy indexer record"}
+            style={{ fontSize: "0.72rem", opacity: 0.85 }}
+          >
+            Unsigned legacy
+          </span>
         ) : null}
-        {commitTx ? (
+        {!isTampered && commitTx ? (
           <a
             href={`https://solscan.io/tx/${encodeURIComponent(commitTx)}`}
             target="_blank"
@@ -96,12 +109,12 @@ function ProtocolCommentCard({ node, depth = 0 }) {
           >
             ✓ Solana proof ↗
           </a>
-        ) : node.verifiedOnChain ? (
+        ) : !isTampered && node.verifiedOnChain ? (
           <span className="badge badge--ok" style={{ fontSize: "0.72rem" }}>
             ✓ Verified on-chain
           </span>
         ) : null}
-        {arweaveUrl ? (
+        {!isTampered && arweaveUrl ? (
           <a
             href={arweaveUrl}
             target="_blank"
@@ -226,8 +239,10 @@ export function CommentProtocolEmbed({
           sort,
           filter: "all",
         });
+        const customOrigin = loadCustomIndexerOrigin();
+        const apiBase = customOrigin || "/api/comment-protocol";
         const res = await fetch(
-          `/api/comment-protocol/api/v1/thread/${encodeURIComponent(hash)}?${qs.toString()}`,
+          `${apiBase}/api/v1/thread/${encodeURIComponent(hash)}?${qs.toString()}`,
           { signal: AbortSignal.timeout(8_000) },
         );
         if (!res.ok) {
@@ -494,6 +509,7 @@ export function CommentProtocolEmbed({
             targetUrl={targetUrl}
             loadedComments={comments}
             threadLoaded={threadState === "ready"}
+            threadUnavailable={threadState === "unavailable"}
             filterIsAll
             onIngested={() => setReloadNonce((n) => n + 1)}
           />

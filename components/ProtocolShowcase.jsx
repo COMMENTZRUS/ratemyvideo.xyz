@@ -8,8 +8,8 @@ function safeExternalUrl(raw, fallback) {
 
 const CP_URL = safeExternalUrl(
   process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_SITE_URL || process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_API_URL,
-  "https://commentprotocol.com",
-);
+  "https://www.commentprotocol.com",
+).replace(/^https:\/\/commentprotocol\.com(?=\/|$)/i, "https://www.commentprotocol.com");
 const PAN_SITE_URL = safeExternalUrl(
   process.env.NEXT_PUBLIC_PANORAMA_SITE_URL || process.env.NEXT_PUBLIC_PANORAMA_ASSET_ORIGIN,
   "https://panoramaprotocol.com",

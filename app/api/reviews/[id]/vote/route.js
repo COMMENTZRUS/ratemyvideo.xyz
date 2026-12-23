@@ -1,8 +1,15 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { getSession } from "@/lib/auth/session";
+import { isRmvAdmin } from "@/lib/auth/rmvAdmin";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
-import { toggleReviewVote } from "@/lib/db/repositories";
+import {
+  checkVideoAccess,
+  getVideoForReviewId,
+  toggleReviewVote,
+} from "@/lib/db/repositories";
+import { privateUnlockCookieName } from "@/lib/rmv/accessCodes.js";
 
 export async function POST(req, context) {
   const session = await getSession();
@@ -13,6 +20,24 @@ export async function POST(req, context) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const { id } = await context.params;
+  const video = await getVideoForReviewId(id);
+  if (video) {
+    const jar = await cookies();
+    const unlockCookieValue = jar.get(privateUnlockCookieName(video.id))?.value || "";
+    const access = await checkVideoAccess({
+      video,
+      userId: session.userId,
+      isAdmin: isRmvAdmin(session.privyUserId),
+      unlockCookieValue,
+    });
+    if (!access.allowed) {
+      return NextResponse.json(
+        { error: access.reason || "This private video requires an access code to vote." },
+        { status: 403 },
+      );
+    }
+  }
+
   const result = await toggleReviewVote({ reviewId: id, userId: session.userId });
   if (!result.ok) {
     return NextResponse.json({ error: result.error || "Could not toggle upvote" }, { status: 404 });

@@ -51,8 +51,11 @@ export async function DELETE(req, context) {
   }
   const { id } = await context.params;
   const removed = await deleteVideoForUser(id, session.userId);
-  if (!removed) {
-    return NextResponse.json({ error: "Video not found" }, { status: 404 });
+  if (!removed?.ok) {
+    return NextResponse.json(
+      { error: removed?.error || "Video not found" },
+      { status: removed?.status || 404 },
+    );
   }
   return NextResponse.json({ ok: true, id });
 }

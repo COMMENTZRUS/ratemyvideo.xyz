@@ -94,10 +94,13 @@ function UsdcTipButtonInner({
   }, [recipientUserId, videoId, reviewId]);
 
   useEffect(() => {
-    if (recipientUserId) {
-      void loadTipInfo();
-    }
-  }, [recipientUserId, loadTipInfo]);
+    setTipInfo(null);
+  }, [recipientUserId, videoId, reviewId]);
+
+  useEffect(() => {
+    if (!open || !recipientUserId || isOwn || tipInfo) return;
+    void loadTipInfo();
+  }, [open, recipientUserId, isOwn, tipInfo, loadTipInfo]);
 
   if (!recipientUserId || isOwn) return null;
 
@@ -197,6 +200,14 @@ function UsdcTipButtonInner({
       targetRail === "ethereum" ? tipInfo?.rails?.evm?.ethereum : tipInfo?.rails?.evm?.base;
     if (!chainCfg?.usdcAddress) throw new Error("EVM USDC configuration unavailable.");
 
+    const fallbackChainId = targetRail === "ethereum" ? 1 : 8453;
+    const effectiveChainId = Number(chainCfg.chainId ?? fallbackChainId);
+    if (!Number.isInteger(effectiveChainId) || effectiveChainId <= 0) {
+      throw new Error("Invalid EVM chain configuration.");
+    }
+    const hexChainId = `0x${effectiveChainId.toString(16)}`;
+    const chainLabel = chainCfg.name || (effectiveChainId === 1 ? "Ethereum Mainnet" : "Base Mainnet");
+
     const microUsdc = centsToMicroUsdc(amountCents);
     if (microUsdc <= 0n) throw new Error("Enter a tip amount of at least $0.10 USDC.");
 
@@ -204,25 +215,54 @@ function UsdcTipButtonInner({
     let fromAddr = "";
 
     if (privyEvmWallet) {
+      if (privyEvmWallet.switchChain) {
+        try {
+          await privyEvmWallet.switchChain(effectiveChainId);
+        } catch (switchErr) {
+          throw new Error(
+            `Please switch your wallet to ${chainLabel} (chain ${effectiveChainId}) before tipping USDC${switchErr?.message ? ` (${switchErr.message})` : ""}.`,
+          );
+        }
+      }
       provider = await privyEvmWallet.getEthereumProvider();
       fromAddr = privyEvmWallet.address;
+      if (!privyEvmWallet.switchChain && provider?.request) {
+        try {
+          const currentHex = await provider.request({ method: "eth_chainId" }).catch(() => null);
+          if (!currentHex || Number.parseInt(String(currentHex), 16) !== effectiveChainId) {
+            await provider.request({
+              method: "wallet_switchEthereumChain",
+              params: [{ chainId: hexChainId }],
+            });
+          }
+        } catch (switchErr) {
+          throw new Error(
+            `Please switch your wallet to ${chainLabel} (chain ${effectiveChainId}) before tipping USDC${switchErr?.message ? ` (${switchErr.message})` : ""}.`,
+          );
+        }
+      }
     } else if (typeof window !== "undefined" && window.ethereum) {
       provider = window.ethereum;
       const accounts = await provider.request({ method: "eth_requestAccounts" });
       fromAddr = Array.isArray(accounts) ? accounts[0] || "" : "";
+      if (fromAddr) {
+        try {
+          const currentHex = await provider.request({ method: "eth_chainId" }).catch(() => null);
+          if (!currentHex || Number.parseInt(String(currentHex), 16) !== effectiveChainId) {
+            await provider.request({
+              method: "wallet_switchEthereumChain",
+              params: [{ chainId: hexChainId }],
+            });
+          }
+        } catch (switchErr) {
+          throw new Error(
+            `Please switch your wallet to ${chainLabel} (chain ${effectiveChainId}) before tipping USDC${switchErr?.message ? ` (${switchErr.message})` : ""}.`,
+          );
+        }
+      }
     }
     if (!provider || !fromAddr) {
       throw new Error("Connect an EVM wallet (MetaMask, Rabby, or Privy) to send a USDC tip.");
-    }
-
-    const hexChainId = `0x${Number(chainCfg.chainId).toString(16)}`;
-    try {
-      await provider.request({
-        method: "wallet_switchEthereumChain",
-        params: [{ chainId: hexChainId }],
-      });
-    } catch {
-      // Wallet may already be on target chain or prompt user directly
     }
 
     const data = encodeErc20TransferCall(evmDest, microUsdc);
@@ -238,7 +278,7 @@ function UsdcTipButtonInner({
       toWallet: evmDest,
       chainFamily: "evm",
       network: "",
-      chainId: Number(chainCfg.chainId),
+      chainId: effectiveChainId,
     };
   }
 
