@@ -7,7 +7,6 @@ import { publicReviewerHandle, rateLimitKey } from "@/lib/api/helpers";
 import { hasDatabase, sql } from "@/lib/db/client";
 import { getStore } from "@/lib/db/memoryStore";
 import { getVideoById, checkVideoAccess } from "@/lib/db/repositories";
-import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildProtocolEmbedSrc } from "@/lib/commentProtocol/embed";
 import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
@@ -46,6 +45,38 @@ async function listRequestsForVideo(videoId) {
       reviewerTarget: r.reviewerTarget || r.reviewer_target || 10,
       createdAt: r.createdAt || r.created_at,
     }));
+}
+
+async function findActiveBountyForRequests(requestIds) {
+  if (!requestIds.length) return null;
+  if (hasDatabase()) {
+    const res = await sql(
+      `select distinct on (review_request_id) *
+       from rmv_bounties
+       where review_request_id = any($1::text[])
+       order by review_request_id, created_at desc`,
+      [requestIds],
+    );
+    const byReq = new Map(res.rows.map((b) => [b.review_request_id, b]));
+    for (const rid of requestIds) {
+      const bounty = byReq.get(rid);
+      if (bounty) return bounty;
+    }
+    return null;
+  }
+  const idSet = new Set(requestIds);
+  const byReq = new Map();
+  for (const b of getStore().bounties || []) {
+    const rid = b.review_request_id || b.reviewRequestId;
+    if (idSet.has(rid)) {
+      byReq.set(rid, b);
+    }
+  }
+  for (const rid of requestIds) {
+    const bounty = byReq.get(rid);
+    if (bounty) return bounty;
+  }
+  return null;
 }
 
 export async function GET(req, context) {
@@ -107,31 +138,28 @@ export async function GET(req, context) {
   const visibleRequests = isOwner || isAdmin ? allRequests : openRequests;
 
   let activeBounty = null;
-  for (const r of visibleRequests) {
-    const rawBounty = await getLatestBountyForRequest(r.id);
-    if (rawBounty) {
-      const feeSplit = computeBountyFeeSplit(
-        rawBounty.amount_cents,
-        Number(rawBounty.platform_fee_bps ?? PLATFORM_FEE_BPS),
-      );
-      activeBounty = {
-        id: rawBounty.id,
-        reviewRequestId: r.id,
-        amount_cents: rawBounty.amount_cents,
-        platform_fee_bps: feeSplit.feeBps,
-        platform_fee_cents: feeSplit.feeCents,
-        net_pool_cents: feeSplit.netPoolCents,
-        min_top_percentile: rawBounty.min_top_percentile,
-        status: rawBounty.status,
-        asset: rawBounty.asset || "USDC",
-        chain_family: rawBounty.chain_family || "solana",
-        network: rawBounty.network || "",
-        chain_id: rawBounty.chain_id ?? null,
-        terms_note: rawBounty.terms_note || "",
-        split_mode: rawBounty.split_mode || "equal",
-      };
-      break;
-    }
+  const rawBounty = await findActiveBountyForRequests(visibleRequests.map((r) => r.id));
+  if (rawBounty) {
+    const feeSplit = computeBountyFeeSplit(
+      rawBounty.amount_cents,
+      Number(rawBounty.platform_fee_bps ?? PLATFORM_FEE_BPS),
+    );
+    activeBounty = {
+      id: rawBounty.id,
+      reviewRequestId: rawBounty.review_request_id || rawBounty.reviewRequestId,
+      amount_cents: rawBounty.amount_cents,
+      platform_fee_bps: feeSplit.feeBps,
+      platform_fee_cents: feeSplit.feeCents,
+      net_pool_cents: feeSplit.netPoolCents,
+      min_top_percentile: rawBounty.min_top_percentile,
+      status: rawBounty.status,
+      asset: rawBounty.asset || "USDC",
+      chain_family: rawBounty.chain_family || "solana",
+      network: rawBounty.network || "",
+      chain_id: rawBounty.chain_id ?? null,
+      terms_note: rawBounty.terms_note || "",
+      split_mode: rawBounty.split_mode || "equal",
+    };
   }
 
   return NextResponse.json({

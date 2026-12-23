@@ -8,8 +8,14 @@ import {
   solanaPayoutsConfigured,
 } from "@/lib/solana/config.js";
 import { getCommentProtocolServerOrigin } from "@/lib/commentProtocol/constants.js";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
+
+const CACHE_TTL_MS = 30_000;
+const RPC_TIMEOUT_MS = 6_000;
+let cachedPayload = null;
+let cachedAtMs = 0;
+let inFlightRefresh = null;
 
 function panBase() {
   return (
@@ -19,11 +25,23 @@ function panBase() {
   ).replace(/\/$/, "");
 }
 
-export async function GET(req) {
-  if (!checkRateLimit(rateLimitKey(req, "rmv_ecosystem_status"), 30, 60_000)) {
-    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+async function fetchSolanaBalanceWithTimeout(rpcUrl, treasuryAddress) {
+  let timer;
+  try {
+    const conn = new Connection(rpcUrl, "confirmed");
+    return await Promise.race([
+      conn.getBalance(new PublicKey(treasuryAddress)),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("rpc_timeout")), RPC_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
+}
 
+async function computeEcosystemStatus() {
   const appId = (process.env.NEXT_PUBLIC_RMV_COMMENT_PROTOCOL_APP_ID || "ratemyvideo").trim();
   let commentProtocol = { ok: false, appId, status: 0 };
   try {
@@ -64,8 +82,7 @@ export async function GET(req) {
   };
   if (solana.configured && treasuryAddress) {
     try {
-      const conn = new Connection(getSolanaRpcUrl(), "confirmed");
-      const lamports = await conn.getBalance(new PublicKey(treasuryAddress));
+      const lamports = await fetchSolanaBalanceWithTimeout(getSolanaRpcUrl(), treasuryAddress);
       const sol = lamports / LAMPORTS_PER_SOL;
       solana.treasuryBalanceSol = Number(sol.toFixed(4));
       solana.treasuryBalanceOk = lamports > 0;
@@ -77,7 +94,7 @@ export async function GET(req) {
   const allGreen =
     commentProtocol.ok && panorama.playbackOk && solana.configured && solana.treasuryBalanceOk;
 
-  return NextResponse.json({
+  return {
     ok: true,
     allGreen,
     service: "ratemyvideo-ecosystem",
@@ -87,5 +104,35 @@ export async function GET(req) {
     publisherId: (process.env.NEXT_PUBLIC_PANORAMA_PUBLISHER_ID || "pub_ratemyvideo").trim(),
     placementId: (process.env.NEXT_PUBLIC_PANORAMA_PLACEMENT_ID || "demo-video-preroll-rmv").trim(),
     timestamp: new Date().toISOString(),
-  });
+  };
+}
+
+export async function GET(req) {
+  const allowed = await checkRateLimitAsync(
+    rateLimitKey(req, "rmv_ecosystem_status"),
+    30,
+    60_000,
+  );
+  if (!allowed) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
+  if (cachedPayload && Date.now() - cachedAtMs < CACHE_TTL_MS) {
+    return NextResponse.json({ ...cachedPayload, cached: true });
+  }
+
+  if (!inFlightRefresh) {
+    inFlightRefresh = computeEcosystemStatus()
+      .then((payload) => {
+        cachedPayload = payload;
+        cachedAtMs = Date.now();
+        return payload;
+      })
+      .finally(() => {
+        inFlightRefresh = null;
+      });
+  }
+
+  const payload = await inFlightRefresh;
+  return NextResponse.json({ ...payload, cached: false });
 }

@@ -1,9 +1,19 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
+import { rateLimitKey } from "@/lib/api/helpers";
 import { getUserById } from "@/lib/db/repositories";
 
-export async function GET() {
+export async function GET(req) {
   const session = await getSession();
+  const allowed = await checkRateLimitAsync(
+    rateLimitKey(req, "rmv_session_get", session?.userId || ""),
+    120,
+    60_000,
+  );
+  if (!allowed) {
+    return NextResponse.json({ ok: false, error: "Rate limit exceeded" }, { status: 429 });
+  }
   if (!session?.userId) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }

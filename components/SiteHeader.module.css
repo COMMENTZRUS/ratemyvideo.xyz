@@ -163,10 +163,10 @@
   .topbar {
     position: static;
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: auto 1fr;
     align-items: center;
-    gap: 0.6rem 0.5rem;
-    padding: 0.65rem 0.75rem;
+    gap: 0.65rem 0.6rem;
+    padding: 0.7rem 0.8rem;
     margin-bottom: 1.25rem;
     border-radius: 1.25rem;
   }
@@ -180,8 +180,12 @@
   .authArea {
     order: 2;
     justify-self: end;
+    display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
-    gap: 0.35rem;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
   }
 
   .segmented {
@@ -194,14 +198,34 @@
   .segBtn {
     flex: 1 1 0;
     justify-content: center;
-    padding: 0.48rem 0.45rem;
-    font-size: 0.8rem;
+    padding: 0.48rem 0.5rem;
+    font-size: 0.82rem;
     min-height: 40px;
   }
 
   .btnPrimary,
   .btnSecondary {
-    padding: 0.36rem 0.62rem;
-    font-size: 0.75rem;
+    min-height: 40px;
+    padding: 0.5rem 0.85rem;
+    font-size: 0.8rem;
+  }
+}
+
+@media (max-width: 520px) {
+  .topbar {
+    grid-template-columns: 1fr;
+  }
+
+  .authArea {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    justify-content: flex-start;
+    width: 100%;
+    gap: 0.5rem;
+  }
+
+  .authArea .btnPrimary,
+  .authArea .btnSecondary {
+    flex: 1 1 auto;
   }
 }

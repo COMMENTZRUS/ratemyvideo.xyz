@@ -7,6 +7,7 @@ import {
   toSolanaWalletConnectors,
 } from "@privy-io/react-auth/solana";
 import { createSolanaRpc, createSolanaRpcSubscriptions } from "@solana/kit";
+import { SessionProvider } from "@/components/SessionContext";
 
 function resolveAbsoluteSolanaRpc(cluster) {
   const configured = String(process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "").trim();
@@ -75,12 +76,12 @@ export function AppProviders({ children }) {
   }, []);
 
   if (!appId) {
-    return children;
+    return <SessionProvider>{children}</SessionProvider>;
   }
 
   return (
     <PrivyProvider appId={appId} config={config}>
-      {children}
+      <SessionProvider>{children}</SessionProvider>
     </PrivyProvider>
   );
 }

@@ -1,14 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { computeTargetHashAsync } from "@commentzrus/protocol-sdk/browser";
+import dynamic from "next/dynamic";
+import { computeTargetHashAsync, loadWatchdogPosts } from "@commentzrus/protocol-sdk/browser";
 import { verifyProtocolTreeLocally } from "@/lib/commentProtocol/adapter";
-import {
-  getRmvAppId,
-  loadCustomIndexerOrigin,
-  safeArweaveUrl,
-} from "@/lib/commentProtocol/constants";
-import { ForceIncludeWatchdogBar } from "@/components/ForceIncludeWatchdogBar";
+import { getRmvAppId, loadCustomIndexerOrigin } from "@/lib/commentProtocol/constants";
+import { ProtocolProofBadges, formatRelativeTime } from "@/components/ProtocolProofBadges";
 import {
   buildDomainEmbedSrc,
   buildEmbedScriptSnippet,
@@ -18,20 +15,10 @@ import {
   resolveCommentProtocolEmbedOrigin,
 } from "@/lib/commentProtocol/embed";
 
-function formatShortDate(iso) {
-  if (!iso) return "";
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "just now";
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  if (days < 30) return `${days}d ago`;
-  return new Date(ts).toLocaleDateString();
-}
+const ForceIncludeWatchdogBar = dynamic(
+  () => import("@/components/ForceIncludeWatchdogBar").then((m) => m.ForceIncludeWatchdogBar),
+  { ssr: false },
+);
 
 function ProtocolCommentCard({ node, depth = 0 }) {
   const author =
@@ -39,12 +26,7 @@ function ProtocolCommentCard({ node, depth = 0 }) {
     (typeof node.authorWallet === "string" && node.authorWallet
       ? `${node.authorWallet.slice(0, 6)}…${node.authorWallet.slice(-4)}`
       : "commenter");
-  const commitTx = typeof node.commitTxSignature === "string" ? node.commitTxSignature.trim() : "";
-  const arweaveUrl = safeArweaveUrl(node.arweaveTxId, node.arweaveUrl);
-  const cleanForceTx = typeof node.forceIncludeTxSig === "string" ? node.forceIncludeTxSig.trim() : "";
-  const isForceIncluded = node.source === "solana_force_include" || Boolean(cleanForceTx);
-  const localVer = node.localVerification || null;
-  const isTampered = localVer?.status === "tampered";
+  const isTampered = node.localVerification?.status === "tampered";
 
   return (
     <div
@@ -72,78 +54,9 @@ function ProtocolCommentCard({ node, depth = 0 }) {
         }}
       >
         <strong style={{ color: "#0e2536" }}>{author}</strong>
-        {node.createdAt ? <span>· {formatShortDate(node.createdAt)}</span> : null}
+        {node.createdAt ? <span>· {formatRelativeTime(node.createdAt)}</span> : null}
         {typeof node.score === "number" ? <span>· ▲ {node.score}</span> : null}
-        {localVer?.status === "verified" ? (
-          <span
-            className="badge badge--ok"
-            title={localVer.summary}
-            style={{ fontSize: "0.72rem" }}
-          >
-            ✓ Verified locally
-          </span>
-        ) : isTampered ? (
-          <span
-            className="badge badge--warn"
-            title={localVer.summary}
-            style={{ fontSize: "0.72rem", color: "#991b1b" }}
-          >
-            ⚠ Unverified
-          </span>
-        ) : localVer?.status === "legacy" ? (
-          <span
-            className="badge"
-            title={localVer.summary || "Unsigned legacy indexer record"}
-            style={{ fontSize: "0.72rem", opacity: 0.85 }}
-          >
-            Unsigned legacy
-          </span>
-        ) : null}
-        {!isTampered && commitTx ? (
-          <a
-            href={`https://solscan.io/tx/${encodeURIComponent(commitTx)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="badge badge--ok"
-            style={{ textDecoration: "none", fontSize: "0.72rem" }}
-          >
-            ✓ Solana proof ↗
-          </a>
-        ) : !isTampered && node.verifiedOnChain ? (
-          <span className="badge badge--ok" style={{ fontSize: "0.72rem" }}>
-            ✓ Verified on-chain
-          </span>
-        ) : null}
-        {!isTampered && arweaveUrl ? (
-          <a
-            href={arweaveUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="badge badge--ok"
-            title="Permanent Arweave DA artifact"
-            style={{ textDecoration: "none", fontSize: "0.72rem" }}
-          >
-            ✓ Arweave ↗
-          </a>
-        ) : null}
-        {isForceIncluded ? (
-          cleanForceTx ? (
-            <a
-              href={`https://solscan.io/tx/${encodeURIComponent(cleanForceTx)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="badge badge--warn"
-              title="Force-included directly via Solana L1 SPL Memo"
-              style={{ textDecoration: "none", fontSize: "0.72rem" }}
-            >
-              ⚡ L1 Force-Included ↗
-            </a>
-          ) : (
-            <span className="badge badge--warn" style={{ fontSize: "0.72rem" }}>
-              ⚡ L1 Force-Included
-            </span>
-          )
-        ) : null}
+        <ProtocolProofBadges node={node} fontSize="0.72rem" />
       </div>
       <div
         style={{
@@ -202,6 +115,7 @@ export function CommentProtocolEmbed({
   const [comments, setComments] = useState([]);
   const [threadState, setThreadState] = useState("loading"); // loading | ready | unavailable
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [hasWatchdogPosts, setHasWatchdogPosts] = useState(false);
   const [iframeHeight, setIframeHeight] = useState(clampedInitialHeight);
   const [showCode, setShowCode] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
@@ -274,6 +188,20 @@ export function CommentProtocolEmbed({
       cancelled = true;
     };
   }, [targetUrl, resolvedAppId, sort, reloadNonce]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadWatchdogPosts()
+      .then((posts) => {
+        if (!cancelled && Array.isArray(posts) && posts.length > 0) {
+          setHasWatchdogPosts(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [comments, threadState, reloadNonce]);
 
   const copyText = useCallback(async (key, text) => {
     if (!text || typeof navigator === "undefined" || !navigator.clipboard) return;
@@ -505,14 +433,16 @@ export function CommentProtocolEmbed({
             </span>
           </div>
 
-          <ForceIncludeWatchdogBar
-            targetUrl={targetUrl}
-            loadedComments={comments}
-            threadLoaded={threadState === "ready"}
-            threadUnavailable={threadState === "unavailable"}
-            filterIsAll
-            onIngested={() => setReloadNonce((n) => n + 1)}
-          />
+          {hasWatchdogPosts ? (
+            <ForceIncludeWatchdogBar
+              targetUrl={targetUrl}
+              loadedComments={comments}
+              threadLoaded={threadState === "ready"}
+              threadUnavailable={threadState === "unavailable"}
+              filterIsAll
+              onIngested={() => setReloadNonce((n) => n + 1)}
+            />
+          ) : null}
 
           {threadState === "loading" ? (
             <p className="muted" style={{ margin: "0.5rem 0", fontSize: "0.86rem" }}>

@@ -45,11 +45,35 @@ async function main() {
   if (!hj.ok || hj.stack !== "nextjs") {
     throw new Error("GET /api/health: unexpected response payload");
   }
-  console.log("smoke: health =", { service: hj.service, warningCount: (hj.warnings || []).length });
+  console.log("smoke: health =", { service: hj.service, database: hj.database });
 
   for (const route of ["/discover", "/how-it-works", "/privacy", "/terms"]) {
     const r = await fetchWithTimeout(`${base}${route}`);
     await assertOk(`GET ${route}`, r);
+  }
+
+  const discoverVideos = await fetchWithTimeout(`${base}/api/discover/videos`);
+  await assertOk("GET /api/discover/videos", discoverVideos, 200);
+  const dvj = await discoverVideos.json();
+  if (!Array.isArray(dvj?.videos)) {
+    throw new Error("GET /api/discover/videos: expected JSON array videos");
+  }
+
+  const reviewTemplates = await fetchWithTimeout(`${base}/api/review-templates`);
+  await assertOk("GET /api/review-templates", reviewTemplates, 200);
+  const rtj = await reviewTemplates.json();
+  if (!Array.isArray(rtj?.templates)) {
+    throw new Error("GET /api/review-templates: expected JSON array templates");
+  }
+
+  const sessionRes = await fetchWithTimeout(`${base}/api/session`);
+  if (sessionRes.status !== 200 && sessionRes.status !== 401) {
+    const t = await sessionRes.text().catch(() => "");
+    throw new Error(`GET /api/session: expected 200 or 401, got ${sessionRes.status} ${t.slice(0, 200)}`);
+  }
+  const sj = await sessionRes.json();
+  if (typeof sj?.ok !== "boolean") {
+    throw new Error("GET /api/session: expected JSON payload with boolean ok");
   }
 
   const eco = await fetchWithTimeout(`${base}/api/ecosystem/status`);

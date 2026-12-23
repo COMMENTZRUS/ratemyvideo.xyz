@@ -16,7 +16,7 @@ import {
   createSplTransferCheckedInstruction,
   deriveAssociatedTokenAddress,
   encodeErc20TransferCall,
-} from "@/lib/usdc/escrow";
+} from "@/lib/usdc/escrowClient";
 
 const HAS_PRIVY = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
 const TIP_PRESETS = [1, 5, 10, 25];

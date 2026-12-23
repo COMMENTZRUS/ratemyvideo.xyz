@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
+import { rateLimitKey } from "@/lib/api/helpers";
 import { listReviewerLeaderboard } from "@/lib/db/platformRepositories";
 
 export async function GET(req) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!checkRateLimit(`rmv_disc_r:${ip}`, 120, 60_000)) {
+  const allowed = await checkRateLimitAsync(rateLimitKey(req, "rmv_disc_r"), 120, 60_000);
+  if (!allowed) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const { searchParams } = new URL(req.url);

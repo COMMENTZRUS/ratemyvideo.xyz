@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useSession } from "@/components/SessionContext";
 import styles from "./SiteHeader.module.css";
 
 const COMMENTER_LOGIN_URL = `${(
@@ -23,29 +23,9 @@ export function SiteHeader({
   rightSlot = null,
 }) {
   const pathname = usePathname();
-  const [fetchedUser, setFetchedUser] = useState(null);
+  const { sessionUser: contextSessionUser } = useSession();
 
-  const managesOwnSession = externalSessionUser === undefined;
-
-  useEffect(() => {
-    if (!managesOwnSession) return undefined;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/session", { credentials: "include" });
-        if (!res.ok) return;
-        const j = await res.json();
-        if (!cancelled) setFetchedUser(j.user || null);
-      } catch {
-        // ignore transient network errors
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [managesOwnSession, pathname]);
-
-  const user = managesOwnSession ? fetchedUser : externalSessionUser;
+  const user = externalSessionUser === undefined ? contextSessionUser : externalSessionUser;
 
   const isHome = pathname === "/";
   const isPostActive = isHome && (activeView === "post" || !activeView);

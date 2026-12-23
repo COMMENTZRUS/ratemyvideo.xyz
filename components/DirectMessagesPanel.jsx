@@ -11,6 +11,7 @@ export function DirectMessagesPanel({
   flash = null,
 }) {
   const appliedDeepLinkRef = useRef("");
+  const messagesEndRef = useRef(null);
   const [threads, setThreads] = useState([]);
   const [directory, setDirectory] = useState([]);
   const [videos, setVideos] = useState(Array.isArray(myVideos) ? myVideos : []);
@@ -19,6 +20,7 @@ export function DirectMessagesPanel({
   const [activeThread, setActiveThread] = useState(null);
   const [messages, setMessages] = useState([]);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   // New message / invite composer
   const [showNew, setShowNew] = useState(Boolean(initialPeerUserId || initialVideoId));
@@ -53,6 +55,7 @@ export function DirectMessagesPanel({
 
   const loadInbox = useCallback(async () => {
     setLoading(true);
+    setLoadError("");
     try {
       const [tRes, vRes] = await Promise.all([
         fetch("/api/messages/threads", { credentials: "include" }),
@@ -96,13 +99,16 @@ export function DirectMessagesPanel({
         } else if (nextThreads.length > 0) {
           setSelectedThreadId((curr) => curr || nextThreads[0].id);
         }
+      } else {
+        const errJson = await tRes.json().catch(() => ({}));
+        setLoadError(errJson.error || "Could not load your conversations. Please try refreshing.");
       }
       if (vRes && vRes.ok) {
         const vj = await vRes.json();
         setVideos(vj.videos || []);
       }
-    } catch {
-      // ignore transient network errors
+    } catch (err) {
+      setLoadError(err?.message || "Could not load your conversations. Check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -119,6 +125,7 @@ export function DirectMessagesPanel({
       return;
     }
     setLoadingMsgs(true);
+    setLoadError("");
     try {
       const res = await fetch(`/api/messages/threads/${encodeURIComponent(threadId)}`, {
         credentials: "include",
@@ -127,9 +134,12 @@ export function DirectMessagesPanel({
         const j = await res.json();
         setActiveThread(j.thread || null);
         setMessages(j.messages || []);
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        setLoadError(errJson.error || "Could not load messages for this conversation.");
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      setLoadError(err?.message || "Could not load messages for this conversation.");
     } finally {
       setLoadingMsgs(false);
     }
@@ -140,6 +150,12 @@ export function DirectMessagesPanel({
       void loadMessages(selectedThreadId);
     }
   }, [selectedThreadId, loadMessages]);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages.length, selectedThreadId]);
 
   const filteredDirectory = useMemo(() => {
     const q = peerSearch.trim().toLowerCase();
@@ -156,6 +172,10 @@ export function DirectMessagesPanel({
     e.preventDefault();
     if (!selectedPeerId.trim()) {
       notify("error", "Choose a user to message.");
+      return;
+    }
+    if (!newBody.trim() && !newInviteVideoId) {
+      notify("error", "Write a message or attach a video invite.");
       return;
     }
     setStarting(true);
@@ -267,6 +287,12 @@ export function DirectMessagesPanel({
           {showNew ? "Close composer" : "+ New Message / Invite"}
         </button>
       </div>
+
+      {loadError ? (
+        <p className="msg error" role="alert" style={{ marginBottom: "0.85rem" }}>
+          {loadError}
+        </p>
+      ) : null}
 
       {notice.text ? (
         <p
@@ -493,6 +519,7 @@ export function DirectMessagesPanel({
                     </div>
                   ))
                 )}
+                <div ref={messagesEndRef} />
               </div>
 
               <form onSubmit={handleSendReply} className={styles.dmComposer}>
@@ -532,6 +559,7 @@ export function DirectMessagesPanel({
                 <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-end", flexWrap: "wrap" }}>
                   <input
                     type="text"
+                    aria-label="Write a direct message"
                     style={{ flex: 1, minWidth: 200 }}
                     value={replyBody}
                     onChange={(e) => setReplyBody(e.target.value)}

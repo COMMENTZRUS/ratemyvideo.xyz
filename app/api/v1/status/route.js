@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
+import { rateLimitKey } from "@/lib/api/helpers";
 
-export async function GET() {
+export async function GET(req) {
+  const allowed = await checkRateLimitAsync(rateLimitKey(req, "rmv_v1_status"), 120, 60_000);
+  if (!allowed) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
   return NextResponse.json({
     ok: true,
     name: "ratemyvideo-api",
@@ -11,8 +18,9 @@ export async function GET() {
       "structured_feedback",
       "ab_campaigns",
       "thumbnail_title_tests",
-      "bounties_auctions_subscriptions_stubs",
-      "stakes_nfts_prediction_stubs",
+      "bounties",
+      "usdc_tips",
+      "private_video_access_codes",
       "kyc_status_and_start",
       "payout_accounts",
       "wallet_ledger",
@@ -20,15 +28,14 @@ export async function GET() {
       "comment_protocol_onchain_proof_sync",
       "public_review_request_pages",
       "protocol_thread_replies",
-      "live_poll_chat",
       "creator_reviewer_dm",
-      "group_rooms",
       "agent_webhooks",
       "video_iterations",
       "readiness_performance_heuristics",
       "genre_insights_static",
       "premiere_csv_export",
       "discover_feed",
+      "content_reports",
     ],
     not_wired: [
       "solana_custom_program_verification",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { usePrivy } from "@privy-io/react-auth";
 import {
   useSignMessage as useSolanaSignMessage,
@@ -8,6 +9,7 @@ import {
 } from "@privy-io/react-auth/solana";
 import {
   computeTargetHashAsync,
+  loadWatchdogPosts,
   verifyCommentLocally,
 } from "@commentzrus/protocol-sdk/browser";
 import {
@@ -19,17 +21,12 @@ import {
 import { getRmvAppId, safeArweaveUrl } from "@/lib/commentProtocol/constants.js";
 import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target.js";
 import { signPrivySolanaMessage } from "@/lib/solana/privySolana.js";
-import { ForceIncludeWatchdogBar } from "@/components/ForceIncludeWatchdogBar.jsx";
+import { ProtocolProofBadges, formatRelativeTime } from "@/components/ProtocolProofBadges";
 
-function explorerClusterQuery() {
-  const net = String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").toLowerCase();
-  if (net === "mainnet" || net === "mainnet-beta") return "";
-  if (net === "testnet") return "?cluster=testnet";
-  const rpc = String(process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "").toLowerCase();
-  if (rpc.includes("mainnet")) return "";
-  if (rpc.includes("testnet")) return "?cluster=testnet";
-  return "?cluster=devnet";
-}
+const ForceIncludeWatchdogBar = dynamic(
+  () => import("@/components/ForceIncludeWatchdogBar").then((m) => m.ForceIncludeWatchdogBar),
+  { ssr: false },
+);
 
 function CommentNode({
   node,
@@ -66,25 +63,11 @@ function CommentNode({
       linked?.commitment_status ||
       (commitTx ? "committed" : verifiedOnChain ? "verified" : ""),
   ).trim();
-  const ipfsCid = String(
-    node.cid || linked?.protocolCid || linked?.protocol_cid || "",
-  ).trim();
-  const arweaveUrl = safeArweaveUrl(node.arweaveTxId, node.arweaveUrl);
-  const cleanForceTx = typeof node.forceIncludeTxSig === "string" ? node.forceIncludeTxSig.trim() : "";
-  const isForceIncluded = node.source === "solana_force_include" || Boolean(cleanForceTx);
   const localVer = proofDetail?.localVerification || node.localVerification || null;
   const isTampered = localVer?.status === "tampered";
   const proofArweaveHref = proofDetail
     ? safeArweaveUrl(proofDetail.arweaveTxId, proofDetail.arweaveUrl)
     : null;
-
-  // Comment Protocol Merkle batch anchors (node.commitTxSignature) are committed on Solana mainnet.
-  const solscanHref = commitTx
-    ? `https://solscan.io/tx/${encodeURIComponent(commitTx)}${nodeCommitTx ? "" : explorerClusterQuery()}`
-    : "";
-  const proofHref = node.id
-    ? `/api/comment-protocol/api/v1/comment/${encodeURIComponent(node.id)}/proof`
-    : "";
 
   async function toggleInspectProof() {
     if (proofDetail) {
@@ -155,98 +138,15 @@ function CommentNode({
         }}
       >
         <strong style={{ color: "#0e2536" }}>{authorLabel}</strong>
+        {node.createdAt ? <span>· {formatRelativeTime(node.createdAt)}</span> : null}
         {typeof node.score === "number" ? <span>· ▲ {node.score}</span> : null}
         {commitmentStatus ? <span>· {commitmentStatus}</span> : null}
-        {localVer?.status === "verified" ? (
-          <span
-            className="badge badge--ok"
-            title={localVer.summary}
-            style={{ fontSize: "0.73rem" }}
-          >
-            ✓ Verified locally
-          </span>
-        ) : isTampered ? (
-          <span
-            className="badge badge--warn"
-            title={localVer.summary}
-            style={{ fontSize: "0.73rem", color: "#991b1b" }}
-          >
-            ⚠ Unverified
-          </span>
-        ) : localVer?.status === "legacy" ? (
-          <span
-            className="badge"
-            title={localVer.summary || "Unsigned legacy indexer record"}
-            style={{ fontSize: "0.73rem", opacity: 0.85 }}
-          >
-            Unsigned legacy
-          </span>
-        ) : null}
-        {!isTampered && commitTx ? (
-          <a
-            href={solscanHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="badge badge--ok"
-            title={`Verified on Solana (${commitTx})`}
-            style={{ textDecoration: "none", fontSize: "0.73rem" }}
-          >
-            ✓ Solana ({commitTx.slice(0, 8)}…) ↗
-          </a>
-        ) : !isTampered && verifiedOnChain && proofHref ? (
-          <a
-            href={proofHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="badge badge--ok"
-            title="View Comment Protocol Merkle inclusion proof"
-            style={{ textDecoration: "none", fontSize: "0.73rem" }}
-          >
-            ✓ On-chain proof
-          </a>
-        ) : null}
-        {!isTampered && arweaveUrl ? (
-          <a
-            href={arweaveUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="badge badge--ok"
-            title="Permanent Arweave DA artifact"
-            style={{ textDecoration: "none", fontSize: "0.73rem" }}
-          >
-            ✓ Arweave ↗
-          </a>
-        ) : null}
-        {isForceIncluded ? (
-          cleanForceTx ? (
-            <a
-              href={`https://solscan.io/tx/${encodeURIComponent(cleanForceTx)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="badge badge--warn"
-              title="Force-included directly via Solana L1 SPL Memo"
-              style={{ textDecoration: "none", fontSize: "0.73rem" }}
-            >
-              ⚡ L1 Force-Included ↗
-            </a>
-          ) : (
-            <span className="badge badge--warn" style={{ fontSize: "0.73rem" }}>
-              ⚡ L1 Force-Included
-            </span>
-          )
-        ) : null}
-        {ipfsCid ? (
-          <a
-            href={`https://ipfs.io/ipfs/${encodeURIComponent(ipfsCid)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="badge"
-            title={`Pinned on IPFS (${ipfsCid})`}
-            style={{ textDecoration: "none", fontSize: "0.73rem" }}
-          >
-            ✓ IPFS
-          </a>
-        ) : null}
+        <ProtocolProofBadges
+          node={node}
+          linkedReview={linked}
+          localVerification={localVer}
+          fontSize="0.73rem"
+        />
       </div>
       <div style={{ whiteSpace: "pre-wrap", color: "#142836" }}>{node.body}</div>
       <div style={{ marginTop: 6, display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -382,6 +282,7 @@ function ThreadUnavailableBanner({ onRetry }) {
 function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
   const [thread, setThread] = useState([]);
   const [threadState, setThreadState] = useState("loading"); // loading | ready | unavailable
+  const [hasWatchdogPosts, setHasWatchdogPosts] = useState(false);
   const target = useMemo(() => reviewRequestThreadTarget(requestId), [requestId]);
   const reviewByProtocolId = useMemo(() => {
     const m = new Map();
@@ -409,19 +310,35 @@ function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
     void reload();
   }, [reload]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void loadWatchdogPosts()
+      .then((posts) => {
+        if (!cancelled && Array.isArray(posts) && posts.length > 0) {
+          setHasWatchdogPosts(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [thread, threadState]);
+
   return (
     <div>
       <p className="muted" style={{ fontSize: "0.82rem" }}>
         Canonical thread: <code>{target.id}</code>
       </p>
-      <ForceIncludeWatchdogBar
-        targetUrl={target.id}
-        loadedComments={thread}
-        threadLoaded={threadState === "ready"}
-        threadUnavailable={threadState === "unavailable"}
-        filterIsAll
-        onIngested={() => void reload()}
-      />
+      {hasWatchdogPosts ? (
+        <ForceIncludeWatchdogBar
+          targetUrl={target.id}
+          loadedComments={thread}
+          threadLoaded={threadState === "ready"}
+          threadUnavailable={threadState === "unavailable"}
+          filterIsAll
+          onIngested={() => void reload()}
+        />
+      ) : null}
       {threadState === "loading" ? (
         <p className="muted">Loading Comment Protocol thread…</p>
       ) : threadState === "unavailable" ? (
@@ -456,6 +373,7 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
   const { signMessage: signSolanaMessage } = useSolanaSignMessage();
   const [thread, setThread] = useState([]);
   const [threadState, setThreadState] = useState("loading"); // loading | ready | unavailable
+  const [hasWatchdogPosts, setHasWatchdogPosts] = useState(false);
   const [replyParent, setReplyParent] = useState("");
   const [replyBody, setReplyBody] = useState("");
   const [status, setStatus] = useState("");
@@ -489,6 +407,20 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadWatchdogPosts()
+      .then((posts) => {
+        if (!cancelled && Array.isArray(posts) && posts.length > 0) {
+          setHasWatchdogPosts(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [thread, threadState]);
 
   const canInteract = Boolean(allowInteract && privy.authenticated);
 
@@ -600,14 +532,16 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
       <p className="muted" style={{ fontSize: "0.82rem" }}>
         Canonical thread: <code>{target.id}</code>
       </p>
-      <ForceIncludeWatchdogBar
-        targetUrl={target.id}
-        loadedComments={thread}
-        threadLoaded={threadState === "ready"}
-        threadUnavailable={threadState === "unavailable"}
-        filterIsAll
-        onIngested={() => void load()}
-      />
+      {hasWatchdogPosts ? (
+        <ForceIncludeWatchdogBar
+          targetUrl={target.id}
+          loadedComments={thread}
+          threadLoaded={threadState === "ready"}
+          threadUnavailable={threadState === "unavailable"}
+          filterIsAll
+          onIngested={() => void load()}
+        />
+      ) : null}
       {status ? (
         <p className="muted" role="status">
           {status}

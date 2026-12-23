@@ -1,10 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { signSessionToken, verifySessionToken } from "../lib/auth/sessionToken.js";
+import { SESSION_TOKEN_TYPE, signSessionToken, verifySessionToken } from "../lib/auth/sessionToken.js";
 import { getClaimSubject } from "../lib/auth/privy.js";
 import { checkRateLimit, checkRateLimitAsync, resetRateLimitsForTests } from "../lib/security/rateLimit.js";
 import {
+  isPrivateOrReservedIp,
   isSafeHttpUrl,
   isSafeVideoBlobUrl,
   publicReviewerHandle,
@@ -90,6 +91,7 @@ import {
   createVideoAccessCodes,
   hasUserVideoAccessGrant,
   redeemVideoAccessCode,
+  revokeVideoAccessCode,
 } from "../lib/db/privateAccessRepositories.js";
 import {
   getOrCreateDmThread,
@@ -1344,5 +1346,78 @@ describe("Audit Waves 1 + 2 security, treasury & privacy regressions", () => {
     assert.equal(safeArweaveUrl("", `https://arweave.net/${validId}/phish.html`), null);
     assert.equal(safeArweaveUrl("", `https://arweave.net/${validId}?x=1`), null);
     assert.equal(safeArweaveUrl("", `https://user:pass@arweave.net/${validId}`), null);
+  });
+});
+
+describe("Audit Waves 3 + 4 SSRF, session isolation, weighted N=4 curve & revocation regressions", () => {
+  it("blocks hex-mapped IPv6, fe80::/10, NAT64, multicast, protocol-relative URLs, and non-session token types", () => {
+    assert.equal(isPrivateOrReservedIp("::ffff:7f00:1"), true);
+    assert.equal(isPrivateOrReservedIp("[::ffff:127.0.0.1]"), true);
+    assert.equal(isPrivateOrReservedIp("fe90::1"), true);
+    assert.equal(isPrivateOrReservedIp("64:ff9b::127.0.0.1"), true);
+    assert.equal(isPrivateOrReservedIp("ff02::1"), true);
+    assert.equal(isPrivateOrReservedIp("8.8.8.8"), false);
+
+    assert.equal(resolvePanoramaAssetUrl("//evil.example/track.mp4"), "");
+
+    // Non-session typed tokens (e.g. private video unlock) must never pass verifySessionToken for session type
+    const unlockTok = signPrivateVideoUnlockToken("vid_abc", "vac_999");
+    assert.equal(
+      verifySessionToken(unlockTok, { expectedType: SESSION_TOKEN_TYPE, allowUntyped: true }),
+      null
+    );
+    const validSessTok = signSessionToken({ userId: "usr_sess_1", type: SESSION_TOKEN_TYPE });
+    assert.equal(
+      verifySessionToken(validSessTok, { expectedType: SESSION_TOKEN_TYPE, allowUntyped: true })?.userId,
+      "usr_sess_1"
+    );
+  });
+
+  it("produces strictly decreasing weights for N=4 weighted split and revokes redeemed access grants", async () => {
+    const w4 = computeRankWeights(4, "weighted");
+    assert.equal(w4.length, 4);
+    assert.ok(w4[0] > w4[1] && w4[1] > w4[2] && w4[2] > w4[3]);
+    const shares4 = distributeEscrowCents(10_000, 4, "weighted");
+    assert.equal(shares4.reduce((a, b) => a + b, 0), 10_000);
+    assert.ok(shares4[0] > shares4[1] && shares4[1] > shares4[2] && shares4[2] > shares4[3]);
+
+    // Redeemed access code can be revoked and removes the user's persistent grant
+    const db = getStore();
+    const creatorId = "usr_revoke_creator_w3";
+    const viewerId = "usr_revoke_viewer_w3";
+    const vidId = "vid_revoke_w3";
+    db.videos.push({
+      id: vidId,
+      userId: creatorId,
+      user_id: creatorId,
+      title: "Revokable Cut",
+      is_public: false,
+      isPublic: false,
+      visibility: "private",
+      require_access_code: true,
+      createdAt: new Date().toISOString(),
+    });
+    const batch = await createVideoAccessCodes({
+      videoId: vidId,
+      creatorUserId: creatorId,
+      count: 1,
+    });
+    assert.equal(batch.ok, true);
+    const codeObj = batch.codes[0];
+    const redeemed = await redeemVideoAccessCode({
+      videoId: vidId,
+      code: codeObj.code,
+      userId: viewerId,
+    });
+    assert.equal(redeemed.ok, true);
+    assert.equal(await hasUserVideoAccessGrant({ videoId: vidId, userId: viewerId }), true);
+
+    const rev = await revokeVideoAccessCode({
+      videoId: vidId,
+      codeId: codeObj.id,
+      creatorUserId: creatorId,
+    });
+    assert.equal(rev.ok, true);
+    assert.equal(await hasUserVideoAccessGrant({ videoId: vidId, userId: viewerId }), false);
   });
 });

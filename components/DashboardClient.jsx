@@ -260,7 +260,7 @@ function DashboardInner() {
 
   return (
     <div className="dashboard">
-      <SiteHeader sessionUser={sessionUser} onSignOut={handleLogout} />
+      <SiteHeader sessionUser={sessionUser} />
 
       <div className="callout-add-video">
         <div>
