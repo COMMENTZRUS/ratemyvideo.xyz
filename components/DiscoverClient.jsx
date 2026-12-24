@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
-import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
+import { VideoCommentPool } from "@/components/VideoCommentPool";
 import { SiteHeader } from "@/components/SiteHeader";
 import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
@@ -133,13 +133,14 @@ export function DiscoverClient() {
                         Open Prize Pool &amp; Comment →
                       </Link>
                     </div>
-                    <CommentProtocolEmbed
-                      targetUrl={shareUrl}
-                      shareUrl={shareUrl}
-                      compact
-                      minHeight={380}
-                      title={`Comment Protocol discussion for ${v.title}`}
-                    />
+                    <div style={{ marginTop: "0.75rem" }}>
+                      <VideoCommentPool
+                        key={v.id}
+                        videoId={v.id}
+                        videoTitle={v.title}
+                        shareUrl={shareUrl}
+                      />
+                    </div>
                   </>
                 ) : null}
               </div>

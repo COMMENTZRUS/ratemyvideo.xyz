@@ -4,7 +4,7 @@ import Link from "next/link";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
 import { extractYouTubeVideoId, youtubeThumbnailUrl } from "@/lib/videoSource";
-import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
+import { VideoCommentPool } from "@/components/VideoCommentPool";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import styles from "@/app/v2/v2.module.css";
 
@@ -196,11 +196,12 @@ export function StudioWatchView({
           />
 
           <div style={{ marginTop: "1rem" }}>
-            <CommentProtocolEmbed
-              targetUrl={videoThreadTarget(activeWatchVideo.id).id}
+            <VideoCommentPool
+              key={activeWatchVideo.id}
+              videoId={activeWatchVideo.id}
+              videoTitle={activeWatchVideo.title}
               shareUrl={videoThreadTarget(activeWatchVideo.id).id}
-              minHeight={420}
-              title={`Comments on ${activeWatchVideo.title}`}
+              isOwner={myVideoIdSet.has(activeWatchVideo.id)}
             />
           </div>
         </div>

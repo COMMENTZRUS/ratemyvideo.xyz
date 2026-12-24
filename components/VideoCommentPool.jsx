@@ -11,6 +11,7 @@ import {
 } from "@/lib/commentProtocol/adapter.js";
 import { UsdcTipButton } from "@/components/UsdcTipButton";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
+import { useSession } from "@/components/SessionContext";
 import styles from "./VideoCommentPool.module.css";
 
 const DIMS = ["hook", "pacing", "clarity", "emotion", "conversion"];
@@ -72,16 +73,24 @@ function VideoCommentPoolInner({
 }) {
   const [activeTab, setActiveTab] = useState("pool");
   const [sortMode, setSortMode] = useState("rank");
+  const [resolvedRequestId, setResolvedRequestId] = useState(requestId || "");
+  const [resolvedIsOwner, setResolvedIsOwner] = useState(Boolean(isOwner));
+  const [resolvingRequest, setResolvingRequest] = useState(Boolean(!requestId && videoId));
   const [reviews, setReviews] = useState(Array.isArray(initialReviews) ? initialReviews : []);
   const [bounty, setBounty] = useState(initialBounty);
   const [requestStatus, setRequestStatus] = useState("open");
   const [reviewerTarget, setReviewerTarget] = useState(10);
-  const [loading, setLoading] = useState(Boolean(requestId && !Array.isArray(initialReviews)));
-  const [sessionUser, setSessionUser] = useState(null);
+  const [loading, setLoading] = useState(
+    Boolean((requestId || videoId) && !Array.isArray(initialReviews)),
+  );
+  const [loadError, setLoadError] = useState("");
+  const { sessionUser, refreshSession } = useSession();
   const [syncingAuth, setSyncingAuth] = useState(false);
 
   // Composer state
   const [body, setBody] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [showEmailPrompt, setShowEmailPrompt] = useState(false);
   const [showRatings, setShowRatings] = useState(false);
   const [scores, setScores] = useState({
     hook: 4,
@@ -100,45 +109,90 @@ function VideoCommentPoolInner({
   const [finishing, setFinishing] = useState(false);
   const [notice, setNotice] = useState({ type: "", text: "" });
   const autoSyncRef = useRef("");
+  const emailInputRef = useRef(null);
 
-  const loadSession = useCallback(async () => {
-    try {
-      const res = await fetch("/api/session", { credentials: "include" });
-      if (res.ok) {
-        const j = await res.json();
-        setSessionUser(j.user || null);
-      }
-    } catch {
-      // ignore transient error
+  const effectiveRequestId = requestId || resolvedRequestId;
+  const effectiveIsOwner = Boolean(isOwner || resolvedIsOwner);
+
+  useEffect(() => {
+    setResolvedRequestId(requestId || "");
+    setResolvedIsOwner(Boolean(isOwner));
+  }, [requestId, isOwner, videoId]);
+
+  useEffect(() => {
+    if (requestId || !videoId) {
+      setResolvingRequest(false);
+      return undefined;
     }
-  }, []);
+    let cancelled = false;
+    setResolvingRequest(true);
+    setLoadError("");
+    (async () => {
+      try {
+        const res = await fetch(`/api/videos/${encodeURIComponent(videoId)}/public`, {
+          credentials: "include",
+        });
+        const j = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) {
+          setLoadError(j.error || "Could not load video comment pool.");
+          setLoading(false);
+          return;
+        }
+        const openReq =
+          (j.reviewRequests || []).find((r) => r.status === "open") ||
+          (j.reviewRequests || [])[0] ||
+          null;
+        const nextReqId = openReq?.id || j.bounty?.reviewRequestId || "";
+        setResolvedRequestId(nextReqId);
+        setResolvedIsOwner(Boolean(j.isOwner));
+        if (j.bounty !== undefined) setBounty(j.bounty);
+        if (!nextReqId) setLoading(false);
+      } catch {
+        if (!cancelled) {
+          setLoadError("Could not load video comment pool.");
+          setLoading(false);
+        }
+      } finally {
+        if (!cancelled) setResolvingRequest(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [requestId, videoId]);
 
   const loadPool = useCallback(async () => {
-    if (!requestId) {
-      setLoading(false);
+    if (!effectiveRequestId) {
+      if (!resolvingRequest) setLoading(false);
       return;
     }
     try {
-      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/public`, {
-        credentials: "include",
-      });
-      if (!res.ok) return;
+      const res = await fetch(
+        `/api/review-requests/${encodeURIComponent(effectiveRequestId)}/public`,
+        {
+          credentials: "include",
+        },
+      );
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setLoadError(j.error || "Could not load comments for this video.");
+        return;
+      }
       const j = await res.json();
+      setLoadError("");
       setReviews(Array.isArray(j.reviews) ? j.reviews : []);
+      if (j.isOwner !== undefined) setResolvedIsOwner(Boolean(j.isOwner));
       if (j.bounty !== undefined) setBounty(j.bounty);
       if (j.request?.status) setRequestStatus(j.request.status);
       if (j.request?.reviewerTarget) setReviewerTarget(Number(j.request.reviewerTarget) || 10);
       setOrderDirty(false);
     } catch {
-      // ignore transient error
+      setLoadError("Could not load comments right now. Please try again.");
     } finally {
       setLoading(false);
     }
-  }, [requestId]);
-
-  useEffect(() => {
-    void loadSession();
-  }, [loadSession]);
+  }, [effectiveRequestId, resolvingRequest]);
 
   useEffect(() => {
     if (Array.isArray(initialReviews)) {
@@ -154,10 +208,10 @@ function VideoCommentPoolInner({
   }, [initialBounty]);
 
   useEffect(() => {
-    if (requestId) {
+    if (effectiveRequestId) {
       void loadPool();
     }
-  }, [requestId, loadPool]);
+  }, [effectiveRequestId, loadPool]);
 
   // Auto-sync Privy auth into RMV server session if user signs in here
   const privyUserId = privy?.user?.id || "";
@@ -179,7 +233,8 @@ function VideoCommentPoolInner({
           accessToken,
         });
         if (!cancelled) {
-          await loadSession();
+          await refreshSession();
+          setShowEmailPrompt(false);
           await loadPool();
         }
       } catch {
@@ -192,7 +247,7 @@ function VideoCommentPoolInner({
     return () => {
       cancelled = true;
     };
-  }, [privy, sessionUser?.id, privyUserId, solanaWallets, loadSession, loadPool]);
+  }, [privy, sessionUser?.id, privyUserId, solanaWallets, refreshSession, loadPool]);
 
   const handleSignIn = useCallback(async () => {
     if (!HAS_PRIVY || !privy) {
@@ -210,7 +265,8 @@ function VideoCommentPoolInner({
           wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
           accessToken,
         });
-        await loadSession();
+        await refreshSession();
+        setShowEmailPrompt(false);
         await loadPool();
         setSyncingAuth(false);
         return;
@@ -220,7 +276,7 @@ function VideoCommentPoolInner({
       setSyncingAuth(false);
       setNotice({ type: "error", text: e?.message || "Could not open sign-in." });
     }
-  }, [privy, solanaWallets, loadSession, loadPool]);
+  }, [privy, solanaWallets, refreshSession, loadPool]);
 
   const projectedPayoutCents = useMemo(() => {
     if (!bounty || !reviews.length) return [];
@@ -261,7 +317,7 @@ function VideoCommentPoolInner({
 
   async function handlePostComment(e) {
     e.preventDefault();
-    if (!requestId) {
+    if (!effectiveRequestId) {
       setNotice({ type: "error", text: "No open comment pool is attached to this video yet." });
       return;
     }
@@ -273,33 +329,62 @@ function VideoCommentPoolInner({
       });
       return;
     }
+
+    const isGuest = !sessionUser?.id;
+    let cleanEmail = "";
+    if (isGuest) {
+      if (!showEmailPrompt) {
+        setShowEmailPrompt(true);
+        setNotice({ type: "", text: "" });
+        window.setTimeout(() => emailInputRef.current?.focus(), 0);
+        return;
+      }
+      cleanEmail = guestEmail.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setNotice({
+          type: "error",
+          text: "Please enter a valid email address so we can post your comment and notify you if you win.",
+        });
+        emailInputRef.current?.focus();
+        return;
+      }
+    }
+
     setSubmitting(true);
     setNotice({ type: "", text: "" });
     try {
-      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/reviews`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          body: clean,
-          scores: showRatings ? scores : undefined,
-          keepWatching,
-        }),
-      });
+      const res = await fetch(
+        `/api/review-requests/${encodeURIComponent(effectiveRequestId)}/reviews`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            body: clean,
+            guestEmail: isGuest ? cleanEmail : undefined,
+            scores: showRatings ? scores : undefined,
+            keepWatching,
+          }),
+        },
+      );
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (j.requiresEmail) {
+          setShowEmailPrompt(true);
+          window.setTimeout(() => emailInputRef.current?.focus(), 0);
+        }
         setNotice({ type: "error", text: j.error || "Could not post your comment." });
         return;
       }
 
       // Best-effort silent 1-click delegated Ed25519 mirror to Comment Protocol (zero wallet popups)
-      if (j.reviewId && privy?.authenticated && privy?.user?.id) {
+      if (!isGuest && j.reviewId && privy?.authenticated && privy?.user?.id) {
         void (async () => {
           try {
             const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
             const accessToken = (await getAccessToken()) || "";
             const posted = await postReviewRequestComment({
-              requestId,
+              requestId: effectiveRequestId,
               target: shareUrl ? { type: "url", id: shareUrl } : undefined,
               body: clean,
               ownerId: privy.user.id,
@@ -307,16 +392,19 @@ function VideoCommentPoolInner({
               accessToken,
             });
             if (posted?.id) {
-              await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/reviews`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                credentials: "include",
-                body: JSON.stringify({
-                  reviewId: j.reviewId,
-                  protocolCommentId: posted.id,
-                  protocolCid: posted.cid || "",
-                }),
-              });
+              await fetch(
+                `/api/review-requests/${encodeURIComponent(effectiveRequestId)}/reviews`,
+                {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  credentials: "include",
+                  body: JSON.stringify({
+                    reviewId: j.reviewId,
+                    protocolCommentId: posted.id,
+                    protocolCid: posted.cid || "",
+                  }),
+                },
+              );
             }
           } catch {
             // RateMyVideo pool comment is already persisted; protocol mirror is best-effort
@@ -326,9 +414,12 @@ function VideoCommentPoolInner({
 
       setBody("");
       setShowRatings(false);
+      setShowEmailPrompt(false);
       setNotice({
         type: "ok",
-        text: "Comment posted & AI-scored in the prize pool!",
+        text: isGuest
+          ? `Comment posted & AI-scored in the prize pool! We'll reach out at ${cleanEmail} if your comment wins.`
+          : "Comment posted & AI-scored in the prize pool!",
       });
       await loadPool();
       onPoolChanged?.();
@@ -411,16 +502,19 @@ function VideoCommentPoolInner({
   }
 
   async function handleSaveRanking() {
-    if (!requestId || !reviews.length || isSettlementLocked) return;
+    if (!effectiveRequestId || !reviews.length || isSettlementLocked) return;
     setSavingOrder(true);
     setNotice({ type: "", text: "" });
     try {
-      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/ranking`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ orderedReviewIds: reviews.map((r) => r.id) }),
-      });
+      const res = await fetch(
+        `/api/review-requests/${encodeURIComponent(effectiveRequestId)}/ranking`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ orderedReviewIds: reviews.map((r) => r.id) }),
+        },
+      );
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setNotice({ type: "error", text: j.error || "Could not save ranking." });
@@ -439,16 +533,19 @@ function VideoCommentPoolInner({
   }
 
   async function handleFinishCampaign() {
-    if (!requestId || !reviews.length || isSettlementLocked) return;
+    if (!effectiveRequestId || !reviews.length || isSettlementLocked) return;
     setFinishing(true);
     setNotice({ type: "", text: "" });
     try {
-      const res = await fetch(`/api/review-requests/${encodeURIComponent(requestId)}/bounty/settle`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ orderedReviewIds: reviews.map((r) => r.id) }),
-      });
+      const res = await fetch(
+        `/api/review-requests/${encodeURIComponent(effectiveRequestId)}/bounty/settle`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ orderedReviewIds: reviews.map((r) => r.id) }),
+        },
+      );
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setNotice({ type: "error", text: j.error || "Could not finish campaign." });
@@ -472,7 +569,7 @@ function VideoCommentPoolInner({
     ? (Number(bounty.net_pool_cents ?? bounty.amount_cents ?? 0) / 100).toFixed(2)
     : "";
   const canReorder = Boolean(
-    isOwner && sortMode === "rank" && !isSettlementLocked && reviews.length > 1,
+    effectiveIsOwner && sortMode === "rank" && !isSettlementLocked && reviews.length > 1,
   );
 
   return (
@@ -494,9 +591,9 @@ function VideoCommentPoolInner({
             ) : null}
           </div>
           <p className={styles.subtext}>
-            {isOwner
+            {effectiveIsOwner
               ? "Comments are pre-ranked by AI quality. Use ▲ / ▼ to set your final order before distributing the prize pool."
-              : "Post helpful, specific feedback to rank at the top and earn from the creator's USDC prize pool."}
+              : "Post helpful, specific feedback immediately — no account needed. Top comments share the creator's USDC prize pool."}
           </p>
         </div>
 
@@ -529,9 +626,16 @@ function VideoCommentPoolInner({
             shareUrl={shareUrl}
             minHeight={400}
             title={`Comment Protocol discussion for ${videoTitle}`}
+            onSwitchToPool={() => setActiveTab("pool")}
           />
         ) : (
           <>
+            {loadError ? (
+              <p className={styles.noticeErr} role="alert">
+                {loadError}
+              </p>
+            ) : null}
+
             {notice.text ? (
               <p
                 className={notice.type === "error" ? styles.noticeErr : styles.noticeOk}
@@ -543,7 +647,9 @@ function VideoCommentPoolInner({
 
             {/* Inline comment composer */}
             <div className={styles.composerCard}>
-              {!requestId ? (
+              {resolvingRequest ? (
+                <p className={styles.promptText}>Loading comment portal…</p>
+              ) : !effectiveRequestId ? (
                 <div className={styles.promptRow}>
                   <p className={styles.promptText}>
                     This video does not have an open prize pool campaign yet.
@@ -552,7 +658,7 @@ function VideoCommentPoolInner({
                     + Launch a Video Pool
                   </Link>
                 </div>
-              ) : isOwner ? (
+              ) : effectiveIsOwner ? (
                 <div className={styles.promptRow}>
                   <p className={styles.promptText}>
                     <strong>Creator view:</strong> Share this link to gather feedback. Once comments
@@ -594,21 +700,6 @@ function VideoCommentPoolInner({
                         : requestStatus}
                   ).
                 </p>
-              ) : !sessionUser ? (
-                <div className={styles.promptRow}>
-                  <p className={styles.promptText}>
-                    Sign in to post your critique, upvote helpful comments, and compete for the{" "}
-                    {bounty ? `$${netPoolUsd} USDC` : "creator"} pool.
-                  </p>
-                  <button
-                    type="button"
-                    className={styles.primaryBtn}
-                    disabled={syncingAuth}
-                    onClick={handleSignIn}
-                  >
-                    {syncingAuth ? "Connecting…" : "Sign in to Comment →"}
-                  </button>
-                </div>
               ) : alreadyCommented ? (
                 <p className={styles.promptText}>
                   ✓ Your feedback is in the pool! You can upvote other great critiques or tip helpful
@@ -665,19 +756,54 @@ function VideoCommentPoolInner({
                     </div>
                   ) : null}
 
-                  <div className={styles.composerBar}>
-                    <button
-                      type="button"
-                      className={styles.ratingsToggle}
-                      aria-expanded={showRatings}
-                      onClick={() => setShowRatings((v) => !v)}
-                    >
-                      {showRatings ? "Hide 1–5 ratings" : "+ Add 1–5 ratings (boosts AI rank)"}
-                    </button>
-                    <button type="submit" className={styles.primaryBtn} disabled={submitting}>
-                      {submitting ? "Posting…" : "Post Comment to Pool →"}
-                    </button>
-                  </div>
+                  {!sessionUser?.id && showEmailPrompt ? (
+                    <div className={styles.emailGateBox}>
+                      <p className={styles.emailGateTitle}>Enter your email to post</p>
+                      <p className={styles.emailGateHint}>
+                        No account needed. We only use your email to notify you if your comment
+                        ranks in the {bounty ? `$${netPoolUsd} USDC` : ""} prize pool (never shown
+                        publicly).
+                      </p>
+                      <div className={styles.emailGateRow}>
+                        <input
+                          ref={emailInputRef}
+                          type="email"
+                          aria-label="Email address for posting comment"
+                          className={styles.emailInput}
+                          value={guestEmail}
+                          onChange={(e) => setGuestEmail(e.target.value)}
+                          placeholder="you@example.com"
+                          autoComplete="email"
+                          required
+                        />
+                        <button type="submit" className={styles.primaryBtn} disabled={submitting}>
+                          {submitting ? "Posting…" : "Post Comment →"}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          disabled={syncingAuth || submitting}
+                          onClick={handleSignIn}
+                        >
+                          {syncingAuth ? "Connecting…" : "Sign in instead"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className={styles.composerBar}>
+                      <button
+                        type="button"
+                        className={styles.ratingsToggle}
+                        aria-expanded={showRatings}
+                        onClick={() => setShowRatings((v) => !v)}
+                      >
+                        {showRatings ? "Hide 1–5 ratings" : "+ Add 1–5 ratings (boosts AI rank)"}
+                      </button>
+                      <button type="submit" className={styles.primaryBtn} disabled={submitting}>
+                        {submitting ? "Posting…" : "Post Comment →"}
+                      </button>
+                    </div>
+                  )}
                 </form>
               )}
             </div>
@@ -816,7 +942,7 @@ function VideoCommentPoolInner({
                               />
                             ) : null}
 
-                            {isOwner && r.reviewerUserId ? (
+                            {effectiveIsOwner && r.reviewerUserId ? (
                               <Link
                                 href={`/profile?dm=${encodeURIComponent(r.reviewerUserId)}${
                                   videoId ? `&video=${encodeURIComponent(videoId)}` : ""
