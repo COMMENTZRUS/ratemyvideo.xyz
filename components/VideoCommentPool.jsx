@@ -882,11 +882,6 @@ function VideoCommentPoolInner({
                       <div className={styles.commentMain}>
                         <div className={styles.commentMeta}>
                           <div className={styles.metaBadges}>
-                            <span
-                              className={`${styles.rankPill} ${isTopWinner ? styles.rankPillTop : ""}`}
-                            >
-                              #{info.rank}
-                            </span>
                             <strong>{r.reviewerHandle || "commenter"}</strong>
                             {r.createdAt ? <span>· {formatRelativeTime(r.createdAt)}</span> : null}
                             {typeof r.aiScore === "number" && r.aiScore > 0 ? (
@@ -899,7 +894,6 @@ function VideoCommentPoolInner({
                                 Est. ${(info.cents / 100).toFixed(2)} {bounty?.asset || "USDC"}
                               </span>
                             ) : null}
-                            {r.keepWatching ? <span>· Keep watching: {r.keepWatching}</span> : null}
                           </div>
 
                           <div className={styles.commentActions}>
@@ -957,18 +951,6 @@ function VideoCommentPoolInner({
                         </div>
 
                         <p className={styles.commentBody}>{r.body}</p>
-
-                        {r.scores && typeof r.scores === "object" ? (
-                          <div className={styles.dimPills}>
-                            {DIMS.map((d) =>
-                              r.scores[d] ? (
-                                <span key={d} className={styles.dimPill}>
-                                  {d} {r.scores[d]}/5
-                                </span>
-                              ) : null,
-                            )}
-                          </div>
-                        ) : null}
 
                         {Array.isArray(r.timestamps) && r.timestamps.length > 0 ? (
                           <div className={styles.dimPills}>

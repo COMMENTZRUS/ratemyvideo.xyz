@@ -405,8 +405,9 @@
 
 .commentCard {
   display: flex;
-  gap: 0.75rem;
-  padding: 0.9rem 1rem;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.85rem 1rem;
   border-radius: 16px;
   border: 1px solid rgba(108, 152, 178, 0.22);
   background: rgba(255, 255, 255, 0.94);
@@ -422,48 +423,44 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.22rem;
-  min-width: 42px;
+  min-width: 28px;
 }
 
 .upvoteBtn {
   appearance: none;
-  width: 38px;
-  height: 44px;
-  border-radius: 12px;
-  border: 1px solid rgba(108, 152, 178, 0.28);
-  background: rgba(244, 250, 255, 0.9);
-  color: #25506b;
+  padding: 0.22rem 0.35rem;
+  min-width: 28px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: #4b7086;
   font-family: inherit;
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
-  transition: all 0.14s ease;
+  gap: 2px;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .upvoteBtn:hover:not(:disabled) {
-  border-color: #0ea5e9;
-  background: rgba(224, 242, 254, 0.9);
+  background: rgba(14, 165, 233, 0.1);
   color: #0369a1;
 }
 
 .upvoteBtnActive {
-  border-color: #0ea5e9;
-  background: linear-gradient(135deg, #0ea5e9 0%, #10b981 100%);
-  color: #ffffff;
-  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.25);
+  background: rgba(14, 165, 233, 0.14);
+  color: #0284c7;
 }
 
 .upvoteArrow {
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   line-height: 1;
 }
 
 .upvoteNum {
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 700;
   line-height: 1;
 }
