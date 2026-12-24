@@ -121,7 +121,7 @@ export function SiteHeader({
               href={COMMENTER_LOGIN_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className={styles.btnSecondary}
+              className={`${styles.btnSecondary} ${styles.btnLogin}`}
               title="Sign in with Comment Protocol to comment, upvote, and earn USDC tips"
             >
               Commenter Login
@@ -129,7 +129,7 @@ export function SiteHeader({
             {onSignIn ? (
               <button
                 type="button"
-                className={styles.btnPrimary}
+                className={`${styles.btnPrimary} ${styles.btnLogin}`}
                 onClick={onSignIn}
                 disabled={syncingAuth}
                 title="Sign in with RateMyVideo to post videos, fund USDC bounties, and message reviewers"
@@ -139,7 +139,7 @@ export function SiteHeader({
             ) : (
               <Link
                 href="/?signin=1"
-                className={styles.btnPrimary}
+                className={`${styles.btnPrimary} ${styles.btnLogin}`}
                 title="Sign in with RateMyVideo to post videos, fund USDC bounties, and message reviewers"
               >
                 Creator Login
