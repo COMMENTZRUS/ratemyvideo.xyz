@@ -63,8 +63,8 @@ export async function GET(req, context) {
 export async function POST(req, context) {
   const session = await getSession();
   if (!session?.userId) {
-    const originErr = assertSameOriginMutation(req);
-    if (originErr) return originErr;
+    const originCheck = assertSameOriginMutation(req);
+    if (!originCheck.ok) return originCheck.response;
     if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_rev_guest_post"), 15, 60_000))) {
       return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
     }
