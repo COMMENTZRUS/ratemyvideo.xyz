@@ -37,6 +37,7 @@ function ProfilePageInner({ privy }) {
 
   const [sessionUser, setSessionUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
   const [specialties, setSpecialties] = useState("");
   const [reviewsCompleted, setReviewsCompleted] = useState(0);
@@ -86,6 +87,7 @@ function ProfilePageInner({ privy }) {
       if (pRes.ok) {
         const pj = await pRes.json();
         const prof = pj.profile || {};
+        setDisplayName(pj.displayName || user.displayName || "");
         setBio(prof.bio || "");
         setSpecialties(prof.specialties || "");
         setReviewsCompleted(Number(prof.reviews_completed ?? prof.reviewsCompleted ?? 0));
@@ -115,12 +117,13 @@ function ProfilePageInner({ privy }) {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ bio, specialties }),
+        body: JSON.stringify({ displayName, bio, specialties }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         flash("error", j.error || "Could not save profile.");
       } else {
+        if (typeof j.displayName === "string") setDisplayName(j.displayName);
         flash("ok", "Profile updated.");
       }
     } catch (err) {
@@ -159,7 +162,7 @@ function ProfilePageInner({ privy }) {
             <div className="item-card__head">
               <div>
                 <h1 style={{ marginBottom: "0.3rem" }}>
-                  Your Profile · {formatProfileHandle(sessionUser.id)}
+                  Your Profile · {displayName.trim() || formatProfileHandle(sessionUser.id)}
                 </h1>
                 <div className="cta-row">
                   <span className="badge badge--ok">
@@ -211,9 +214,20 @@ function ProfilePageInner({ privy }) {
           <section className="panel" style={{ marginBottom: 0 }}>
             <h2>Profile details</h2>
             <p className="muted" style={{ fontSize: "0.86rem" }}>
-              Shown alongside your handle when creators look for reviewers to message or invite privately.
+              Shown on your video links, comments, direct messages, and leaderboard. Comment Protocol
+              usernames sync automatically for commenters unless you set a custom creator name here.
             </p>
             <form onSubmit={saveProfile}>
+              <div className="field">
+                <label htmlFor="profile-display-name">Display name (Creator / Public Handle)</label>
+                <input
+                  id="profile-display-name"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="e.g. Muse Charm or @yourhandle"
+                  maxLength={40}
+                />
+              </div>
               <div className="field">
                 <label htmlFor="profile-specialties">Specialties (comma-separated)</label>
                 <input

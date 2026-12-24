@@ -9,6 +9,7 @@ import {
   isSafeHttpUrl,
   isSafeVideoBlobUrl,
   publicReviewerHandle,
+  sanitizeDisplayName,
 } from "../lib/api/validation.js";
 import { buildFeedbackProofPayload, hashFeedbackProof } from "../lib/rmv/proof.js";
 import { computeVideoReadiness } from "../lib/rmv/readiness.js";
@@ -83,7 +84,9 @@ import {
   listOpenReviewRequestsForReviewer,
   listPublicReviewsForRequest,
   submitReview,
+  syncProtocolUsernameIfUnset,
   toggleReviewVote,
+  updateUserDisplayName,
 } from "../lib/db/repositories.js";
 import { listPublicVideos, updateVideoMeta } from "../lib/db/platformRepositories.js";
 import {
@@ -1473,5 +1476,25 @@ describe("Audit Waves 3 + 4 SSRF, session isolation, weighted N=4 curve & revoca
     const publicRevs = await listPublicReviewsForRequest(reqId);
     assert.equal(publicRevs.length, 1);
     assert.ok(!JSON.stringify(publicRevs[0]).toLowerCase().includes("guesttest@example.com"));
+  });
+
+  it("syncs Comment Protocol usernames without overwriting custom Creator names and rejects email display names", async () => {
+    assert.equal(sanitizeDisplayName("alice@example.com"), "");
+    assert.equal(sanitizeDisplayName("  Muse   Charm \n"), "Muse Charm");
+    assert.equal(publicReviewerHandle("usr_123456", "", "alice@example.com"), "reviewer_123456");
+    assert.equal(publicReviewerHandle("usr_123456", "", "@cp_alice"), "@cp_alice");
+
+    const { user: commenter } = await ensureUser({ privyUserId: "did:privy:sync-commenter-1" });
+    await syncProtocolUsernameIfUnset(commenter.id, "@cp_commenter");
+    assert.equal(commenter.display_name, "@cp_commenter");
+
+    // Setting a custom Creator name must not be overwritten by later protocol sync
+    await updateUserDisplayName(commenter.id, "Muse Charm");
+    await syncProtocolUsernameIfUnset(commenter.id, "@other_handle");
+    assert.equal(commenter.display_name, "Muse Charm");
+
+    // Guest commenter optional display name appears in public reviews without leaking email
+    const { user: namedGuest } = await ensureGuestEmailCommenter("named@example.com", "VinylEar");
+    assert.equal(namedGuest.display_name, "VinylEar");
   });
 });

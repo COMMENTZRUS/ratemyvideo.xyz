@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { checkRateLimitAsync } from "@/lib/security/rateLimit";
-import { rateLimitKey } from "@/lib/api/helpers";
+import { publicReviewerHandle, rateLimitKey } from "@/lib/api/helpers";
 import { getUserById } from "@/lib/db/repositories";
 
 export async function GET(req) {
@@ -21,11 +21,14 @@ export async function GET(req) {
   if (!user) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
+  const displayName = user.display_name || user.displayName || "";
   return NextResponse.json({
     ok: true,
     user: {
       id: user.id,
       email: user.email || "",
+      displayName,
+      handle: publicReviewerHandle(user.id, "", displayName),
       privyUserId: user.privy_user_id || user.privyUserId,
     },
   });

@@ -6,7 +6,7 @@ import { checkRateLimit } from "@/lib/security/rateLimit";
 import { publicReviewerHandle, rateLimitKey } from "@/lib/api/helpers";
 import { hasDatabase, sql } from "@/lib/db/client";
 import { getStore } from "@/lib/db/memoryStore";
-import { getVideoById, checkVideoAccess } from "@/lib/db/repositories";
+import { getUserById, getVideoById, checkVideoAccess } from "@/lib/db/repositories";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildProtocolEmbedSrc } from "@/lib/commentProtocol/embed";
 import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
@@ -103,6 +103,12 @@ export async function GET(req, context) {
   const openRequests = allRequests.filter((r) => r.status === "open");
 
   const threadTarget = videoThreadTarget(video.id);
+  const creatorUser = await getUserById(ownerId);
+  const creatorHandle = publicReviewerHandle(
+    ownerId,
+    "",
+    creatorUser?.display_name || creatorUser?.displayName || "",
+  );
 
   // Code-gated private links: verify grant (DB user grant or signed HttpOnly unlock cookie)
   if (!isOwner && !isAdmin && requireAccessCode) {
@@ -125,7 +131,7 @@ export async function GET(req, context) {
           isPublic: false,
           visibility: "private",
           requireAccessCode: true,
-          creatorHandle: publicReviewerHandle(ownerId),
+          creatorHandle,
           createdAt: video.created_at || video.createdAt,
         },
         shareUrl: threadTarget.id,
@@ -175,7 +181,7 @@ export async function GET(req, context) {
       visibility,
       requireAccessCode,
       creatorUserId: ownerId,
-      creatorHandle: publicReviewerHandle(ownerId),
+      creatorHandle,
       createdAt: video.created_at || video.createdAt,
     },
     isOwner,
