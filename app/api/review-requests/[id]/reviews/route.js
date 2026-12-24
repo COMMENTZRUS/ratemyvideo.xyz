@@ -8,6 +8,7 @@ import {
   submitReview,
   listReviewsForRequest,
   linkReviewProtocolComment,
+  syncProtocolUsernameIfUnset,
   getReviewRequestById,
   getVideoById,
   checkVideoAccess,
@@ -31,6 +32,7 @@ const timestampSchema = z.object({
 const postSchema = z.object({
   body: z.string().trim().min(10, "Comment must be at least 10 characters").max(12000),
   guestEmail: z.string().trim().email("Please enter a valid email address").max(254).optional(),
+  guestDisplayName: z.string().trim().max(40).optional().default(""),
   scores: scoresSchema.optional(),
   keepWatching: z.enum(["yes", "maybe", "no"]).optional().default("maybe"),
   timestamps: z.array(timestampSchema).max(30).optional().default([]),
@@ -42,6 +44,7 @@ const patchSchema = z.object({
   reviewId: z.string().min(1).max(100),
   protocolCommentId: z.string().min(1).max(200),
   protocolCid: z.string().max(200).optional().default(""),
+  protocolAuthorUsername: z.string().trim().max(40).optional().default(""),
 });
 
 export async function GET(req, context) {
@@ -92,7 +95,7 @@ export async function POST(req, context) {
         { status: 429 },
       );
     }
-    const { user } = await ensureGuestEmailCommenter(parsed.guestEmail);
+    const { user } = await ensureGuestEmailCommenter(parsed.guestEmail, parsed.guestDisplayName);
     reviewerUserId = user.id;
   }
 
@@ -168,7 +171,7 @@ export async function PATCH(req) {
   }
   const bodyParsed = await parseJsonBody(req, patchSchema);
   if (!bodyParsed.ok) return bodyParsed.response;
-  const { reviewId, protocolCommentId, protocolCid } = bodyParsed.data;
+  const { reviewId, protocolCommentId, protocolCid, protocolAuthorUsername } = bodyParsed.data;
 
   const linked = await linkReviewProtocolComment(reviewId, session.userId, {
     protocolCommentId,
@@ -176,6 +179,9 @@ export async function PATCH(req) {
   });
   if (!linked) {
     return NextResponse.json({ error: "Review not found" }, { status: 404 });
+  }
+  if (protocolAuthorUsername) {
+    await syncProtocolUsernameIfUnset(session.userId, protocolAuthorUsername);
   }
   return NextResponse.json({ ok: true });
 }

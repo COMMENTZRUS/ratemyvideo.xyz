@@ -90,6 +90,7 @@ function VideoCommentPoolInner({
   // Composer state
   const [body, setBody] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
+  const [guestDisplayName, setGuestDisplayName] = useState("");
   const [showEmailPrompt, setShowEmailPrompt] = useState(false);
   const [showRatings, setShowRatings] = useState(false);
   const [scores, setScores] = useState({
@@ -362,6 +363,7 @@ function VideoCommentPoolInner({
           body: JSON.stringify({
             body: clean,
             guestEmail: isGuest ? cleanEmail : undefined,
+            guestDisplayName: isGuest ? guestDisplayName.trim() : undefined,
             scores: showRatings ? scores : undefined,
             keepWatching,
           }),
@@ -402,9 +404,13 @@ function VideoCommentPoolInner({
                     reviewId: j.reviewId,
                     protocolCommentId: posted.id,
                     protocolCid: posted.cid || "",
+                    protocolAuthorUsername: posted.authorUsername || "",
                   }),
                 },
               );
+              if (posted.authorUsername) {
+                await loadPool();
+              }
             }
           } catch {
             // RateMyVideo pool comment is already persisted; protocol mirror is best-effort
@@ -775,6 +781,16 @@ function VideoCommentPoolInner({
                           placeholder="you@example.com"
                           autoComplete="email"
                           required
+                        />
+                        <input
+                          type="text"
+                          aria-label="Optional display name"
+                          className={styles.emailInput}
+                          value={guestDisplayName}
+                          onChange={(e) => setGuestDisplayName(e.target.value)}
+                          placeholder="Name or @handle (optional)"
+                          maxLength={40}
+                          autoComplete="nickname"
                         />
                         <button type="submit" className={styles.primaryBtn} disabled={submitting}>
                           {submitting ? "Posting…" : "Post Comment →"}

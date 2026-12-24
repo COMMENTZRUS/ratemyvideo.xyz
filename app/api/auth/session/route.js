@@ -10,6 +10,25 @@ import {
 } from "@/lib/auth/privy";
 import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
+import { getCommentProtocolServerOrigin } from "@/lib/commentProtocol/constants";
+
+async function fetchProtocolUsernameBestEffort(accessToken) {
+  const token = String(accessToken || "").trim();
+  if (!token) return "";
+  try {
+    const origin = getCommentProtocolServerOrigin();
+    const res = await fetch(`${origin}/api/v1/users/me/comments`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(2_500),
+    });
+    if (!res.ok) return "";
+    const j = await res.json().catch(() => null);
+    return typeof j?.username === "string" ? j.username.trim() : "";
+  } catch {
+    return "";
+  }
+}
 
 const schema = z.object({
   privyUserId: z.string().min(3).max(200).optional(),
@@ -80,10 +99,12 @@ export async function POST(req) {
     resolvedWallet = payload.wallet;
   }
 
+  const protocolUsername = await fetchProtocolUsernameBestEffort(payload.accessToken);
   const { user } = await ensureUser({
     privyUserId: resolvedPrivyUserId,
     email: resolvedEmail,
     wallet: resolvedWallet,
+    displayName: protocolUsername,
   });
 
   await createSession({
