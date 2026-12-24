@@ -100,6 +100,7 @@ export function CommentProtocolEmbed({
   title = "Comment Protocol discussion",
   compact = false,
   showShareLink = true,
+  onSwitchToPool = null,
 }) {
   const reactId = useId();
   const embedId = useMemo(
@@ -498,16 +499,31 @@ export function CommentProtocolEmbed({
               <p className="muted" style={{ margin: "0 0 0.6rem", fontSize: "0.86rem" }}>
                 No external Comment Protocol comments synced for this link yet.
               </p>
-              {openThreadHref ? (
-                <a
-                  href={openThreadHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-sm btn-primary"
-                >
-                  Post on Comment Protocol ↗
-                </a>
-              ) : null}
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
+                {typeof onSwitchToPool === "function" ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={onSwitchToPool}
+                  >
+                    Write a Comment →
+                  </button>
+                ) : null}
+                {openThreadHref ? (
+                  <a
+                    href={openThreadHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={
+                      typeof onSwitchToPool === "function"
+                        ? "btn btn-sm btn-secondary"
+                        : "btn btn-sm btn-primary"
+                    }
+                  >
+                    Open on Comment Protocol ↗
+                  </a>
+                ) : null}
+              </div>
             </div>
           ) : (
             <div>

@@ -140,6 +140,56 @@
   gap: 0.6rem;
 }
 
+.emailGateBox {
+  margin-top: 0.7rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: 14px;
+  border: 1px solid rgba(14, 165, 233, 0.32);
+  background: linear-gradient(135deg, rgba(240, 249, 255, 0.96) 0%, rgba(236, 253, 245, 0.9) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.emailGateTitle {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #0e2536;
+}
+
+.emailGateHint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #3a5a6e;
+  line-height: 1.4;
+}
+
+.emailGateRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.emailInput {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 0.48rem 0.78rem;
+  border-radius: 999px;
+  border: 1px solid rgba(14, 132, 204, 0.35);
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 0.88rem;
+  color: #142836;
+}
+
+.emailInput:focus {
+  outline: none;
+  border-color: #0ea5e9;
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.16);
+}
+
 .ratingsToggle {
   appearance: none;
   border: 1px solid rgba(14, 165, 233, 0.25);

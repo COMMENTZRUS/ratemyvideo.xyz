@@ -77,8 +77,12 @@ import {
 import { getStore } from "../lib/db/memoryStore.js";
 import {
   deleteVideoForUser,
+  ensureGuestEmailCommenter,
+  ensureUser,
   getReviewVotesSummary,
   listOpenReviewRequestsForReviewer,
+  listPublicReviewsForRequest,
+  submitReview,
   toggleReviewVote,
 } from "../lib/db/repositories.js";
 import { listPublicVideos, updateVideoMeta } from "../lib/db/platformRepositories.js";
@@ -1419,5 +1423,55 @@ describe("Audit Waves 3 + 4 SSRF, session isolation, weighted N=4 curve & revoca
     });
     assert.equal(rev.ok, true);
     assert.equal(await hasUserVideoAccessGrant({ videoId: vidId, userId: viewerId }), false);
+  });
+
+  it("isolates guest-email commenters from Privy accounts and lets guests post without leaking email", async () => {
+    const { user: privyUser } = await ensureUser({
+      privyUserId: "did:privy:real-creator-1",
+      email: "guesttest@example.com",
+    });
+    const { user: guest1 } = await ensureGuestEmailCommenter("GuestTest@Example.com ");
+    const { user: guest2 } = await ensureGuestEmailCommenter("guesttest@example.com");
+
+    assert.equal(guest1.id, guest2.id);
+    assert.notEqual(guest1.id, privyUser.id);
+    assert.ok(String(guest1.privyUserId || guest1.privy_user_id).startsWith("guest:"));
+
+    const db = getStore();
+    const vidId = "vid_guest_portal_1";
+    const reqId = "req_guest_portal_1";
+    db.videos.push({
+      id: vidId,
+      userId: privyUser.id,
+      user_id: privyUser.id,
+      title: "Muse Demo",
+      is_public: true,
+      isPublic: true,
+      visibility: "public",
+      createdAt: new Date().toISOString(),
+    });
+    db.reviewRequests.push({
+      id: reqId,
+      videoId: vidId,
+      video_id: vidId,
+      userId: privyUser.id,
+      user_id: privyUser.id,
+      status: "open",
+      reviewerTarget: 10,
+      reviewer_target: 10,
+      createdAt: new Date().toISOString(),
+    });
+
+    const posted = await submitReview({
+      requestId: reqId,
+      reviewerUserId: guest1.id,
+      body: "The opening visual hook is super memorable, tighten the product demo at 0:15.",
+      keepWatching: "yes",
+    });
+    assert.equal(posted.ok, true);
+
+    const publicRevs = await listPublicReviewsForRequest(reqId);
+    assert.equal(publicRevs.length, 1);
+    assert.ok(!JSON.stringify(publicRevs[0]).toLowerCase().includes("guesttest@example.com"));
   });
 });

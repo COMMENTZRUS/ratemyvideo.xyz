@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { isRmvAdmin } from "@/lib/auth/rmvAdmin";
 import {
+  ensureGuestEmailCommenter,
   submitReview,
   listReviewsForRequest,
   linkReviewProtocolComment,
@@ -15,8 +16,8 @@ import {
 import { insertFeedbackProof, dispatchReviewCompletedForRequest } from "@/lib/db/platformRepositories";
 import { buildFeedbackProofPayload, hashFeedbackProof } from "@/lib/rmv/proof";
 import { privateUnlockCookieName } from "@/lib/rmv/accessCodes.js";
-import { checkRateLimit } from "@/lib/security/rateLimit";
-import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
+import { assertSameOriginMutation, parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 
 const scoresSchema = z.object(
   Object.fromEntries(SCORE_DIMS.map((d) => [d, z.number().int().min(1).max(5)])),
@@ -28,7 +29,8 @@ const timestampSchema = z.object({
 });
 
 const postSchema = z.object({
-  body: z.string().trim().min(10, "Review must be at least 10 characters").max(12000),
+  body: z.string().trim().min(10, "Comment must be at least 10 characters").max(12000),
+  guestEmail: z.string().trim().email("Please enter a valid email address").max(254).optional(),
   scores: scoresSchema.optional(),
   keepWatching: z.enum(["yes", "maybe", "no"]).optional().default("maybe"),
   timestamps: z.array(timestampSchema).max(30).optional().default([]),
@@ -47,7 +49,7 @@ export async function GET(req, context) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_rev_get", session.userId), 120, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_rev_get", session.userId), 120, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const { id } = await context.params;
@@ -61,11 +63,39 @@ export async function GET(req, context) {
 export async function POST(req, context) {
   const session = await getSession();
   if (!session?.userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_rev_post", session.userId), 60, 60_000)) {
+    const originErr = assertSameOriginMutation(req);
+    if (originErr) return originErr;
+    if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_rev_guest_post"), 15, 60_000))) {
+      return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+    }
+  } else if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_rev_post", session.userId), 60, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
+
+  const bodyParsed = await parseJsonBody(req, postSchema);
+  if (!bodyParsed.ok) return bodyParsed.response;
+  const parsed = bodyParsed.data;
+
+  let reviewerUserId = session?.userId || "";
+  const isGuestPost = !reviewerUserId;
+  if (isGuestPost) {
+    if (!parsed.guestEmail) {
+      return NextResponse.json(
+        { error: "Please enter your email address or sign in to post a comment.", requiresEmail: true },
+        { status: 401 },
+      );
+    }
+    const emailKey = `rmv_rev_guest_email:${parsed.guestEmail.toLowerCase()}`;
+    if (!(await checkRateLimitAsync(emailKey, 8, 600_000))) {
+      return NextResponse.json(
+        { error: "Too many comments from this email recently. Please try again shortly." },
+        { status: 429 },
+      );
+    }
+    const { user } = await ensureGuestEmailCommenter(parsed.guestEmail);
+    reviewerUserId = user.id;
+  }
+
   const { id } = await context.params;
   const requestRow = await getReviewRequestById(id);
   if (requestRow) {
@@ -75,8 +105,8 @@ export async function POST(req, context) {
       const unlockCookieValue = jar.get(privateUnlockCookieName(video.id))?.value || "";
       const access = await checkVideoAccess({
         video,
-        userId: session.userId,
-        isAdmin: isRmvAdmin(session.privyUserId),
+        userId: reviewerUserId,
+        isAdmin: session?.privyUserId ? isRmvAdmin(session.privyUserId) : false,
         unlockCookieValue,
       });
       if (!access.allowed) {
@@ -88,13 +118,9 @@ export async function POST(req, context) {
     }
   }
 
-  const bodyParsed = await parseJsonBody(req, postSchema);
-  if (!bodyParsed.ok) return bodyParsed.response;
-  const parsed = bodyParsed.data;
-
   const result = await submitReview({
     requestId: id,
-    reviewerUserId: session.userId,
+    reviewerUserId,
     body: parsed.body,
     scores: parsed.scores,
     keepWatching: parsed.keepWatching,
@@ -108,7 +134,7 @@ export async function POST(req, context) {
   if (result.reviewId) {
     const proofPayload = buildFeedbackProofPayload({
       reviewId: result.reviewId,
-      reviewerUserId: session.userId,
+      reviewerUserId,
       body: parsed.body,
       scores: result.scores,
       keepWatching: result.keepWatching,
@@ -126,7 +152,7 @@ export async function POST(req, context) {
     });
   }
   return NextResponse.json(
-    { ok: true, reviewCount: result.reviewCount, reviewId: result.reviewId },
+    { ok: true, reviewCount: result.reviewCount, reviewId: result.reviewId, guestCommenter: isGuestPost },
     { status: 201 },
   );
 }
@@ -137,7 +163,7 @@ export async function PATCH(req) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_rev_patch", session.userId), 60, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_rev_patch", session.userId), 60, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const bodyParsed = await parseJsonBody(req, patchSchema);
