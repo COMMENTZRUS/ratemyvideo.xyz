@@ -5,9 +5,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  padding: 0.55rem 0.75rem 0.55rem 1rem;
+  gap: 0.65rem;
+  flex-wrap: nowrap;
+  padding: 0.5rem 0.7rem 0.5rem 1rem;
   margin-bottom: 1.75rem;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.78);
@@ -91,21 +91,21 @@
 .authArea {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  flex-wrap: wrap;
+  gap: 0.35rem;
+  flex-wrap: nowrap;
 }
 
 .btnPrimary {
   appearance: none;
   border: 0;
   border-radius: 999px;
-  padding: 0.42rem 0.9rem;
+  padding: 0.36rem 0.78rem;
   font-family: inherit;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: #ffffff;
   background: linear-gradient(135deg, #0b7bc2 0%, #0d9488 100%);
-  box-shadow: 0 6px 18px rgba(11, 123, 194, 0.28);
+  box-shadow: 0 5px 14px rgba(11, 123, 194, 0.24);
   cursor: pointer;
   text-decoration: none;
   display: inline-flex;
@@ -131,9 +131,9 @@
   appearance: none;
   border: 1px solid rgba(15, 65, 102, 0.18);
   border-radius: 999px;
-  padding: 0.42rem 0.85rem;
+  padding: 0.34rem 0.74rem;
   font-family: inherit;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: #183d54;
   background: rgba(255, 255, 255, 0.92);
@@ -159,14 +159,20 @@
   color: #0b5d96;
 }
 
-@media (max-width: 780px) {
+.btnLogin {
+  padding: 0.26rem 0.62rem;
+  font-size: 0.72rem;
+  line-height: 1.25;
+}
+
+@media (max-width: 860px) {
   .topbar {
     position: static;
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: center;
-    gap: 0.65rem 0.6rem;
-    padding: 0.7rem 0.8rem;
+    gap: 0.6rem 0.55rem;
+    padding: 0.65rem 0.8rem;
     margin-bottom: 1.25rem;
     border-radius: 1.25rem;
   }
@@ -184,7 +190,7 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.35rem;
     min-width: 0;
   }
 
@@ -198,34 +204,38 @@
   .segBtn {
     flex: 1 1 0;
     justify-content: center;
-    padding: 0.48rem 0.5rem;
-    font-size: 0.82rem;
+    padding: 0.48rem 0.55rem;
+    font-size: 0.84rem;
     min-height: 40px;
   }
 
   .btnPrimary,
   .btnSecondary {
-    min-height: 40px;
-    padding: 0.5rem 0.85rem;
-    font-size: 0.8rem;
+    min-height: 34px;
+    padding: 0.34rem 0.7rem;
+    font-size: 0.75rem;
+  }
+
+  .btnLogin {
+    min-height: 30px;
+    padding: 0.24rem 0.58rem;
+    font-size: 0.71rem;
   }
 }
 
 @media (max-width: 520px) {
   .topbar {
-    grid-template-columns: 1fr;
+    grid-template-columns: auto 1fr;
   }
 
   .authArea {
-    grid-column: 1 / -1;
-    justify-self: stretch;
-    justify-content: flex-start;
-    width: 100%;
-    gap: 0.5rem;
+    justify-self: end;
+    justify-content: flex-end;
+    gap: 0.3rem;
   }
 
   .authArea .btnPrimary,
   .authArea .btnSecondary {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
   }
 }
