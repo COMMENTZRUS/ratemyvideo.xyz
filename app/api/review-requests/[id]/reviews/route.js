@@ -19,6 +19,7 @@ import { buildFeedbackProofPayload, hashFeedbackProof } from "@/lib/rmv/proof";
 import { privateUnlockCookieName } from "@/lib/rmv/accessCodes.js";
 import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { assertSameOriginMutation, parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
+import { resolveSingleCommentProtocolHandle } from "@/lib/commentProtocol/handleSync";
 
 const scoresSchema = z.object(
   Object.fromEntries(SCORE_DIMS.map((d) => [d, z.number().int().min(1).max(5)])),
@@ -95,7 +96,10 @@ export async function POST(req, context) {
         { status: 429 },
       );
     }
-    const { user } = await ensureGuestEmailCommenter(parsed.guestEmail, parsed.guestDisplayName);
+    const resolvedGuestName =
+      parsed.guestDisplayName ||
+      (await resolveSingleCommentProtocolHandle({ email: parsed.guestEmail }));
+    const { user } = await ensureGuestEmailCommenter(parsed.guestEmail, resolvedGuestName);
     reviewerUserId = user.id;
   }
 
