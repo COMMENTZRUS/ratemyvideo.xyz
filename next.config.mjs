@@ -26,12 +26,12 @@ const commentProtocolOrigins = [
 
 const cspHeader = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${commentProtocolOrigins} https://auth.privy.io https://challenges.cloudflare.com`,
+  `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${commentProtocolOrigins} https://fairtradedata.org https://auth.privy.io https://challenges.cloudflare.com`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: https:",
   "font-src 'self' data: https:",
-  "connect-src 'self' https: wss:",
+  "connect-src 'self' https://ftdp-node-production.up.railway.app https: wss:",
   `frame-src 'self' ${commentProtocolOrigins} https://www.youtube.com https://www.youtube-nocookie.com https://auth.privy.io https://accounts.google.com https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com`,
   "object-src 'none'",
   "base-uri 'self'",
