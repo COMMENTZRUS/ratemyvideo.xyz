@@ -4,6 +4,8 @@ import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
 import { getSolanaNetwork, getSolanaRpcUrl } from "@/lib/solana/config.js";
 
+export const maxDuration = 60;
+
 const MAX_BODY_BYTES = 32 * 1024; // 32 KB
 const MAX_BATCH_SIZE = 3;
 

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { getVideoForUser, updateVideoPanoramaId } from "@/lib/db/repositories";
 import { uploadAndRegisterPanoramaVideo } from "@/lib/panorama/server";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { isSafeVideoBlobUrl, parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 
 const bodySchema = z.object({
@@ -20,7 +20,7 @@ export async function POST(req) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_panorama_reg", session.userId), 20, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_panorama_reg", session.userId), 20, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 

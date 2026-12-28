@@ -13,6 +13,7 @@ import { ThumbnailTestsPanel } from "@/components/ThumbnailTestsPanel";
 import { ProtocolShowcase } from "@/components/ProtocolShowcase";
 import { CreateVideoLinkWizard } from "@/components/CreateVideoLinkWizard";
 import { SiteHeader } from "@/components/SiteHeader";
+import { useSession } from "@/components/SessionContext";
 import { TABS, createServerSession } from "@/components/dashboard/dashboardConstants";
 import { MyVideosTab } from "@/components/dashboard/MyVideosTab";
 import { RequestsAndAbTab } from "@/components/dashboard/RequestsAndAbTab";
@@ -47,12 +48,17 @@ function DashboardInner() {
 
   const [activeTab, setActiveTab] = useState("publish");
   const [wizardResetKey, setWizardResetKey] = useState(0);
-  const [sessionUser, setSessionUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const {
+    sessionUser,
+    loading,
+    refreshSession: loadSession,
+    setSessionUser,
+  } = useSession();
   const [syncingSession, setSyncingSession] = useState(false);
   const [msg, setMsg] = useState({ type: "", text: "" });
   const toastTimerRef = useRef(null);
   const autoSyncTriedRef = useRef("");
+  const loadedTabGroupsRef = useRef(new Set());
 
   const [videos, setVideos] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
@@ -97,61 +103,82 @@ function DashboardInner() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
 
-  const loadSession = useCallback(async () => {
-    try {
-      const res = await fetch("/api/session", { credentials: "include" });
-      if (!res.ok) {
-        setSessionUser(null);
-        return null;
-      }
-      const data = await res.json();
-      setSessionUser(data.user || null);
-      return data.user || null;
-    } catch {
-      setSessionUser(null);
-      return null;
-    }
+  const loadVideosGroup = useCallback(async () => {
+    const vRes = await fetch("/api/videos", { credentials: "include" });
+    if (vRes.ok) setVideos((await vRes.json()).videos || []);
+    loadedTabGroupsRef.current.add("videos");
   }, []);
 
-  // Never call loadSession() inside refreshLists() to avoid render loops.
+  const loadRequestsGroup = useCallback(async () => {
+    const [mineRes, tplRes, abRes] = await Promise.all([
+      fetch("/api/review-requests?scope=mine", { credentials: "include" }),
+      fetch("/api/review-templates", { credentials: "include" }),
+      fetch("/api/ab-campaigns", { credentials: "include" }),
+    ]);
+    if (mineRes.ok) setMyRequests((await mineRes.json()).requests || []);
+    if (tplRes.ok) setTemplates((await tplRes.json()).templates || []);
+    if (abRes.ok) setAbCampaigns((await abRes.json()).campaigns || []);
+    loadedTabGroupsRef.current.add("requests");
+  }, []);
+
+  const loadQueueGroup = useCallback(async () => {
+    const [openRes, profRes] = await Promise.all([
+      fetch("/api/review-requests?scope=open", { credentials: "include" }),
+      fetch("/api/reviewer-profile", { credentials: "include" }),
+    ]);
+    if (openRes.ok) setOpenRequests((await openRes.json()).requests || []);
+    if (profRes.ok) setReviewerProfile((await profRes.json()).profile || null);
+    loadedTabGroupsRef.current.add("queue");
+  }, []);
+
+  // Lazy-load only the data group needed by the active tab (avoiding 6 parallel fetches on mount)
+  const ensureTabLoaded = useCallback(
+    async (tabId) => {
+      try {
+        if ((tabId === "publish" || tabId === "videos") && !loadedTabGroupsRef.current.has("videos")) {
+          await loadVideosGroup();
+        } else if (tabId === "requests") {
+          const jobs = [];
+          if (!loadedTabGroupsRef.current.has("videos")) jobs.push(loadVideosGroup());
+          if (!loadedTabGroupsRef.current.has("requests")) jobs.push(loadRequestsGroup());
+          if (jobs.length) await Promise.all(jobs);
+        } else if (tabId === "queue" && !loadedTabGroupsRef.current.has("queue")) {
+          await loadQueueGroup();
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    },
+    [loadVideosGroup, loadRequestsGroup, loadQueueGroup],
+  );
+
+  // Refresh only already-visited tab groups after mutations (never call loadSession() here).
   const refreshLists = useCallback(async () => {
     try {
-      const [vRes, mineRes, openRes, tplRes, profRes, abRes] = await Promise.all([
-        fetch("/api/videos", { credentials: "include" }),
-        fetch("/api/review-requests?scope=mine", { credentials: "include" }),
-        fetch("/api/review-requests?scope=open", { credentials: "include" }),
-        fetch("/api/review-templates", { credentials: "include" }),
-        fetch("/api/reviewer-profile", { credentials: "include" }),
-        fetch("/api/ab-campaigns", { credentials: "include" }),
-      ]);
-      if (vRes.ok) setVideos((await vRes.json()).videos || []);
-      if (mineRes.ok) setMyRequests((await mineRes.json()).requests || []);
-      if (openRes.ok) setOpenRequests((await openRes.json()).requests || []);
-      if (tplRes.ok) setTemplates((await tplRes.json()).templates || []);
-      if (profRes.ok) setReviewerProfile((await profRes.json()).profile || null);
-      if (abRes.ok) setAbCampaigns((await abRes.json()).campaigns || []);
+      const jobs = [];
+      if (loadedTabGroupsRef.current.has("videos") || activeTab === "publish" || activeTab === "videos") {
+        jobs.push(loadVideosGroup());
+      }
+      if (loadedTabGroupsRef.current.has("requests") || activeTab === "requests") {
+        jobs.push(loadRequestsGroup());
+      }
+      if (loadedTabGroupsRef.current.has("queue") || activeTab === "queue") {
+        jobs.push(loadQueueGroup());
+      }
+      if (jobs.length) await Promise.all(jobs);
     } catch {
       // ignore transient network errors
     }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      setLoading(true);
-      await loadSession();
-      if (active) setLoading(false);
-    })();
-    return () => {
-      active = false;
-    };
-  }, [loadSession]);
+  }, [activeTab, loadVideosGroup, loadRequestsGroup, loadQueueGroup]);
 
   const sessionUserId = sessionUser?.id || "";
   useEffect(() => {
-    if (!sessionUserId) return;
-    void refreshLists();
-  }, [sessionUserId, refreshLists]);
+    if (!sessionUserId) {
+      loadedTabGroupsRef.current.clear();
+      return;
+    }
+    void ensureTabLoaded(activeTab);
+  }, [sessionUserId, activeTab, ensureTabLoaded]);
 
   // Automatically sync Privy login -> RMV server session
   const privyUserId = privy.user?.id || "";

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 import { submitThumbnailTestResponse } from "@/lib/db/platformRepositories";
 
@@ -15,7 +15,7 @@ export async function POST(req, context) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_tt_rsp", session.userId), 80, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_tt_rsp", session.userId), 80, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const { id } = await context.params;

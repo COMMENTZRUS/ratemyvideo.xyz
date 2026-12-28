@@ -111,6 +111,9 @@ function VideoCommentPoolInner({
   const [notice, setNotice] = useState({ type: "", text: "" });
   const autoSyncRef = useRef("");
   const emailInputRef = useRef(null);
+  const hydratedRequestIdRef = useRef(
+    Array.isArray(initialReviews) && requestId ? requestId : "",
+  );
 
   const effectiveRequestId = requestId || resolvedRequestId;
   const effectiveIsOwner = Boolean(isOwner || resolvedIsOwner);
@@ -199,8 +202,10 @@ function VideoCommentPoolInner({
     if (Array.isArray(initialReviews)) {
       setReviews(initialReviews);
       setOrderDirty(false);
+      setLoading(false);
+      if (requestId) hydratedRequestIdRef.current = requestId;
     }
-  }, [initialReviews]);
+  }, [initialReviews, requestId]);
 
   useEffect(() => {
     if (initialBounty !== undefined && initialBounty !== null) {
@@ -209,9 +214,12 @@ function VideoCommentPoolInner({
   }, [initialBounty]);
 
   useEffect(() => {
-    if (effectiveRequestId) {
-      void loadPool();
+    if (!effectiveRequestId) return;
+    if (hydratedRequestIdRef.current === effectiveRequestId) {
+      setLoading(false);
+      return;
     }
+    void loadPool();
   }, [effectiveRequestId, loadPool]);
 
   // Auto-sync Privy auth into RMV server session if user signs in here

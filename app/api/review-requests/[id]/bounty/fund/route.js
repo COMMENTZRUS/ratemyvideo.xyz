@@ -23,6 +23,8 @@ import {
   verifySolanaUsdcFundingTx,
 } from "@/lib/usdc/escrow.js";
 
+export const maxDuration = 60;
+
 const postSchema = z.object({
   txRef: z.string().trim().min(32).max(255),
   fromWallet: z.string().trim().min(32).max(255),

@@ -11,5 +11,8 @@ export async function GET(req) {
   const { searchParams } = new URL(req.url);
   const category = searchParams.get("category") || "youtube";
   const insight = getGenreInsight(category);
-  return NextResponse.json({ category, insight, note: "Static playbook until aggregate dataset is wired." });
+  return NextResponse.json(
+    { category, insight, note: "Static playbook until aggregate dataset is wired." },
+    { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } },
+  );
 }

@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 /** @type {import('next').NextConfig} */
 function canonicalizeCommentProtocolOrigin(raw) {
   const value = String(raw || "https://www.commentprotocol.com").trim().replace(/\/$/, "");
@@ -44,6 +46,14 @@ const nextConfig = {
     resolveAlias: {
       "@solana-program/memo": "./lib/solana/memoShim.js",
     },
+  },
+  webpack(config) {
+    config.resolve = config.resolve || {};
+    config.resolve.alias = {
+      ...(config.resolve.alias || {}),
+      "@solana-program/memo": fileURLToPath(new URL("./lib/solana/memoShim.js", import.meta.url)),
+    };
+    return config;
   },
   async redirects() {
     return [

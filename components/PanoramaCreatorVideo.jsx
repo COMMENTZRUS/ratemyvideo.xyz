@@ -235,14 +235,24 @@ function PanoramaCreatorVideoInner({
       return;
     }
 
+    // Fast path for direct uploaded/streamed videos: skip Panorama playback API when panoramaVideoId is unset
+    if (!panoramaVideoId) {
+      const fb = buildFallbackManifest({ fallbackBlobUrl, title, reviewMode, hookSeconds: hookLimit });
+      if (fb) {
+        setManifest(fb);
+        startContent(0);
+      } else {
+        setError("Video playback is currently unavailable.");
+        setPhase("error");
+      }
+      return undefined;
+    }
+
     setPhase("loading");
     setManifest(null);
 
     void (async () => {
-      let data = null;
-      if (panoramaVideoId) {
-        data = await fetchVideoPlayback(panoramaVideoId);
-      }
+      let data = await fetchVideoPlayback(panoramaVideoId);
       if (!data && rmvVideoId) {
         data = await fetchVideoPlaybackByRmvId(rmvVideoId);
       }
@@ -428,7 +438,6 @@ function PanoramaCreatorVideoInner({
       v.currentTime = contentResumeAt.current;
       contentResumeAt.current = 0;
     }
-    void v.play().catch(() => undefined);
   }, [phase]);
 
   const replayContent = useCallback(() => {
@@ -519,7 +528,7 @@ function PanoramaCreatorVideoInner({
         ref={videoRef}
         style={{ width: "100%", display: "block", background: "#000", maxHeight: compact ? 300 : 420 }}
         controls={!isAd}
-        autoPlay={phase !== "done"}
+        preload="metadata"
         muted={isAd}
         playsInline
         onLoadedMetadata={handleLoadedMetadata}

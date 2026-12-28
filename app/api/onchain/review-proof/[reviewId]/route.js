@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { isRmvAdmin } from "@/lib/auth/rmvAdmin";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
 import { syncReviewOnChainProof, attestReviewOnChain } from "@/lib/onchain/reviewAttestation.js";
 import { hasDatabase, sql } from "@/lib/db/client";
@@ -13,7 +13,7 @@ import { parsePublicKey } from "@/lib/solana/config.js";
 export async function POST(req, context) {
   const session = await getSession();
   if (!session?.userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!checkRateLimit(rateLimitKey(req, "rmv_onchain_post", session.userId), 20, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_onchain_post", session.userId), 20, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 
@@ -131,7 +131,7 @@ export async function POST(req, context) {
 }
 
 export async function GET(req, context) {
-  if (!checkRateLimit(rateLimitKey(req, "rmv_onchain_get"), 120, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_onchain_get"), 120, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const { reviewId } = await context.params;

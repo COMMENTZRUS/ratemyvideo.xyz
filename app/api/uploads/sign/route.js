@@ -1,8 +1,14 @@
 import { NextResponse } from "next/server";
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
+import {
+  createBunnyStreamUpload,
+  getBunnyStreamConfig,
+  getR2Config,
+  signR2PresignedUrl,
+} from "@/lib/media/storage.js";
 
 const ALLOWED_EXT = /\.(mp4|webm|mov|mkv)$/i;
 const ALLOWED_CONTENT_TYPES = [
@@ -25,7 +31,7 @@ export async function POST(req) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_upload_sign", session.userId), 30, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_upload_sign", session.userId), 30, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 
@@ -47,7 +53,59 @@ export async function POST(req) {
     );
   }
 
+  const visibility = body.visibility === "public" ? "public" : "private";
   const storageKey = `rmv/${session.userId}/${Date.now()}_${rawName}`;
+
+  // 1. Primary offload: Bunny Stream (free HLS adaptive transcoding + auto thumbnails + $0.01/GB egress)
+  const bunny = getBunnyStreamConfig();
+  if (bunny) {
+    try {
+      const bunnyUpload = await createBunnyStreamUpload({
+        title: String(body.title || rawName).slice(0, 200),
+        expiresInSeconds: 3600,
+        config: bunny,
+      });
+      return NextResponse.json({
+        ...bunnyUpload,
+        storageKey: `bunny:${bunnyUpload.videoGuid}/${session.userId}`,
+        visibility,
+        expiresInSeconds: 3600,
+        maxBytes: limitBytes,
+      });
+    } catch (err) {
+      console.error("[uploads/sign] Bunny Stream init failed:", err?.message || err);
+      return NextResponse.json(
+        { error: "Video streaming storage temporarily unavailable. Please retry." },
+        { status: 502 },
+      );
+    }
+  }
+
+  // 2. Secondary offload: Cloudflare R2 ($0 egress + SigV4 presigned PUT & private GET)
+  const r2 = getR2Config();
+  if (r2) {
+    const uploadUrl = signR2PresignedUrl({
+      method: "PUT",
+      storageKey,
+      expiresInSeconds: 900,
+      config: r2,
+    });
+    const publicUrl =
+      visibility === "public" && r2.publicBaseUrl
+        ? `${r2.publicBaseUrl}/${storageKey}`
+        : `https://${r2.endpointHost}/${r2.bucket}/${storageKey}`;
+    return NextResponse.json({
+      provider: "r2",
+      storageKey,
+      uploadUrl,
+      publicUrl,
+      visibility,
+      expiresInSeconds: 900,
+      maxBytes: limitBytes,
+    });
+  }
+
+  // 3. Fallback: Vercel Blob with client multipart upload
   const token = process.env.BLOB_READ_WRITE_TOKEN;
   if (token) {
     const clientToken = await generateClientTokenFromReadWriteToken({
@@ -60,8 +118,10 @@ export async function POST(req) {
     });
     return NextResponse.json({
       provider: "vercel-blob",
+      multipart: true,
       storageKey,
       clientToken,
+      visibility,
       expiresInSeconds: 900,
       maxBytes: limitBytes,
     });
@@ -71,6 +131,7 @@ export async function POST(req) {
     provider: "mock",
     uploadUrl: `https://example-upload.invalid/${storageKey}`,
     storageKey,
+    visibility,
     expiresInSeconds: 900,
     maxBytes: limitBytes,
     note: "Direct video storage is not configured in this environment.",

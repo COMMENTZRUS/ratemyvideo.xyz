@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 import { addPayoutAccount, listPayoutAccounts } from "@/lib/db/settlementRepositories";
 
@@ -14,7 +14,7 @@ const postSchema = z.object({
 export async function GET(req) {
   const session = await getSession();
   if (!session?.userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!checkRateLimit(rateLimitKey(req, "rmv_payout_get", session.userId), 120, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_payout_get", session.userId), 120, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const accounts = await listPayoutAccounts(session.userId);
@@ -24,7 +24,7 @@ export async function GET(req) {
 export async function POST(req) {
   const session = await getSession();
   if (!session?.userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!checkRateLimit(rateLimitKey(req, "rmv_payout_post", session.userId), 40, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_payout_post", session.userId), 40, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const parsed = await parseJsonBody(req, postSchema);

@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/db-migrate.mjs && next build",
     "start": "next start",
     "lint": "eslint .",
     "test": "node --test tests/*.test.mjs",
+    "db:migrate": "node scripts/db-migrate.mjs",
     "smoke": "node scripts/smoke.mjs",
     "sync:vercel-env": "node scripts/sync-vercel-public-env.mjs",
     "panorama:token": "node scripts/obtain-panorama-token.mjs"

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getSession } from "@/lib/auth/session";
 import { isRmvAdmin } from "@/lib/auth/rmvAdmin";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { publicReviewerHandle, rateLimitKey } from "@/lib/api/helpers";
 import { hasDatabase, sql } from "@/lib/db/client";
 import { getStore } from "@/lib/db/memoryStore";
@@ -11,6 +11,7 @@ import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildProtocolEmbedSrc } from "@/lib/commentProtocol/embed";
 import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
 import { privateUnlockCookieName } from "@/lib/rmv/accessCodes.js";
+import { resolvePlaybackMediaUrl } from "@/lib/media/storage.js";
 
 async function listRequestsForVideo(videoId) {
   if (hasDatabase()) {
@@ -80,7 +81,7 @@ async function findActiveBountyForRequests(requestIds) {
 }
 
 export async function GET(req, context) {
-  if (!checkRateLimit(rateLimitKey(req, "rmv_vid_public"), 120, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_vid_public"), 120, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 
@@ -168,27 +169,39 @@ export async function GET(req, context) {
     };
   }
 
-  return NextResponse.json({
-    locked: false,
-    requiresAccessCode: requireAccessCode,
-    video: {
-      id: video.id,
-      title: video.title || "Video",
-      description: video.description || "",
-      blobUrl: video.blob_url || video.blobUrl || "",
-      panoramaVideoId: video.panorama_video_id || video.panoramaVideoId || "",
-      isPublic: isPublicVideo,
-      visibility,
-      requireAccessCode,
-      creatorUserId: ownerId,
-      creatorHandle,
-      createdAt: video.created_at || video.createdAt,
+  const isPrivateMedia = visibility === "private" || !isPublicVideo;
+  const playbackBlobUrl = resolvePlaybackMediaUrl(video, { isPrivate: isPrivateMedia });
+  const cacheHeader =
+    isPublicVideo && visibility === "public" && !requireAccessCode && !session?.userId
+      ? "public, s-maxage=15, stale-while-revalidate=60"
+      : "private, no-store";
+
+  return NextResponse.json(
+    {
+      locked: false,
+      requiresAccessCode: requireAccessCode,
+      video: {
+        id: video.id,
+        title: video.title || "Video",
+        description: video.description || "",
+        blobUrl: playbackBlobUrl,
+        streamUrl: isPrivateMedia ? playbackBlobUrl : video.stream_url || video.streamUrl || "",
+        thumbnailUrl: video.thumbnail_url || video.thumbnailUrl || "",
+        panoramaVideoId: video.panorama_video_id || video.panoramaVideoId || "",
+        isPublic: isPublicVideo,
+        visibility,
+        requireAccessCode,
+        creatorUserId: ownerId,
+        creatorHandle,
+        createdAt: video.created_at || video.createdAt,
+      },
+      isOwner,
+      reviewRequests: visibleRequests,
+      bounty: activeBounty,
+      shareUrl: threadTarget.id,
+      threadTarget,
+      embedSrc: buildProtocolEmbedSrc({ targetUrl: threadTarget.id }),
     },
-    isOwner,
-    reviewRequests: visibleRequests,
-    bounty: activeBounty,
-    shareUrl: threadTarget.id,
-    threadTarget,
-    embedSrc: buildProtocolEmbedSrc({ targetUrl: threadTarget.id }),
-  });
+    { headers: { "Cache-Control": cacheHeader } },
+  );
 }

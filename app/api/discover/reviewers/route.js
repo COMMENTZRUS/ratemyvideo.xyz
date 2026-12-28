@@ -11,5 +11,8 @@ export async function GET(req) {
   const { searchParams } = new URL(req.url);
   const limit = Number(searchParams.get("limit") || "30");
   const reviewers = await listReviewerLeaderboard(limit);
-  return NextResponse.json({ reviewers });
+  return NextResponse.json(
+    { reviewers },
+    { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } },
+  );
 }

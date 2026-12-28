@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { createRmvContentReport } from "@/lib/db/repositories";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 
 const schema = z.object({
@@ -17,7 +17,7 @@ export async function POST(req) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Sign in to report content" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_report", session.userId), 20, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_report", session.userId), 20, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const parsed = await parseJsonBody(req, schema);

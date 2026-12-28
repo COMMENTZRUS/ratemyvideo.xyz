@@ -24,6 +24,14 @@ if (!treasury || !secret) {
 const rpcUrl = (process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com").trim();
 const publicRpcUrl = (process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "https://api.devnet.solana.com").trim();
 const network = (process.env.NEXT_PUBLIC_SOLANA_NETWORK || "devnet").trim();
+const heliusWebhookSecret = (process.env.HELIUS_WEBHOOK_SECRET || "").trim();
+
+if (/([?&]api[-_]?key=|%3fapi[-_]?key%3d|helius-rpc\.com|helius\.xyz)/i.test(publicRpcUrl)) {
+  console.error(
+    "Refusing to sync NEXT_PUBLIC_SOLANA_RPC_URL: never put a Helius endpoint or ?api-key= in a public NEXT_PUBLIC_* variable. Put private RPC URLs in server-side SOLANA_RPC_URL only (browsers route through /api/solana/rpc).",
+  );
+  process.exit(1);
+}
 
 const VARS = {
   SOLANA_RPC_URL: rpcUrl,
@@ -32,6 +40,7 @@ const VARS = {
   SOLANA_ESCROW_TREASURY: treasury,
   SOLANA_TREASURY_SECRET_KEY: secret,
   RMV_LAMPORTS_PER_CENT: (process.env.RMV_LAMPORTS_PER_CENT || "10000").trim(),
+  ...(heliusWebhookSecret ? { HELIUS_WEBHOOK_SECRET: heliusWebhookSecret } : {}),
 };
 
 function addVar(name, value) {

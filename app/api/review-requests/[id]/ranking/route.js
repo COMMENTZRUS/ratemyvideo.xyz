@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
 import { saveCreatorReviewRanking } from "@/lib/db/settlementRepositories";
 
@@ -9,7 +9,7 @@ export async function PUT(req, context) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_req_ranking", session.userId), 60, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_req_ranking", session.userId), 60, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 

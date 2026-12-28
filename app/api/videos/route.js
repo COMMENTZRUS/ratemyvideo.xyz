@@ -3,13 +3,15 @@ import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { createVideo, listVideosForUser, updateVideoPanoramaId } from "@/lib/db/repositories";
 import { uploadAndRegisterPanoramaVideo } from "@/lib/panorama/server";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { isSafeVideoBlobUrl, parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 import { canonicalYouTubeWatchUrl, extractYouTubeVideoId } from "@/lib/videoSource";
 
 const postSchema = z.object({
   storageKey: z.string().trim().max(300).optional().default(""),
   blobUrl: z.string().trim().max(4000).optional().default(""),
+  streamUrl: z.string().trim().max(4000).optional().default(""),
+  thumbnailUrl: z.string().trim().max(4000).optional().default(""),
   youtubeUrl: z.string().trim().max(500).optional().default(""),
   title: z.string().trim().min(1, "Video title is required").max(500),
   description: z.string().max(5000).optional().default(""),
@@ -25,7 +27,7 @@ export async function GET(req) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_videos_get", session.userId), 120, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_videos_get", session.userId), 120, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const rows = await listVideosForUser(session.userId);
@@ -37,7 +39,7 @@ export async function POST(req) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_videos_post", session.userId), 40, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_videos_post", session.userId), 40, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 
@@ -48,6 +50,8 @@ export async function POST(req) {
   const expectedPrefix = `rmv/${session.userId}/`;
   let finalStorageKey = body.storageKey;
   let finalBlobUrl = body.blobUrl;
+  let finalStreamUrl = body.streamUrl || "";
+  let finalThumbnailUrl = body.thumbnailUrl || "";
   let isYouTube = false;
 
   if (body.youtubeUrl) {
@@ -62,12 +66,24 @@ export async function POST(req) {
     finalStorageKey = `${expectedPrefix}youtube/${ytId}-${Date.now()}`;
     finalBlobUrl = canonicalYouTubeWatchUrl(ytId);
   } else {
+    const isBunnyKey =
+      finalStorageKey.startsWith("bunny:") && finalStorageKey.endsWith(`/${session.userId}`);
     // Ensure storageKey belongs to this user
-    if (!finalStorageKey || !finalStorageKey.startsWith(expectedPrefix) || finalStorageKey.includes("..")) {
+    if (
+      !finalStorageKey ||
+      (!finalStorageKey.startsWith(expectedPrefix) && !isBunnyKey) ||
+      finalStorageKey.includes("..")
+    ) {
       return NextResponse.json({ error: "Invalid storageKey for current user" }, { status: 400 });
     }
     if (finalBlobUrl && !isSafeVideoBlobUrl(finalBlobUrl)) {
       return NextResponse.json({ error: "blobUrl must be a valid https:// URL" }, { status: 400 });
+    }
+    if (finalStreamUrl && !isSafeVideoBlobUrl(finalStreamUrl)) {
+      return NextResponse.json({ error: "streamUrl must be a valid https:// URL" }, { status: 400 });
+    }
+    if (finalThumbnailUrl && !isSafeVideoBlobUrl(finalThumbnailUrl)) {
+      return NextResponse.json({ error: "thumbnailUrl must be a valid https:// URL" }, { status: 400 });
     }
   }
 
@@ -79,6 +95,8 @@ export async function POST(req) {
     userId: session.userId,
     storageKey: finalStorageKey,
     blobUrl: finalBlobUrl,
+    streamUrl: finalStreamUrl,
+    thumbnailUrl: finalThumbnailUrl,
     title: body.title,
     description: body.description,
     visibility,

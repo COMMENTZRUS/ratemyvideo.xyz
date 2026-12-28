@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
 import {
   listPublicReviewsForRequest,
@@ -21,9 +21,10 @@ import {
   privateUnlockCookieName,
   verifyPrivateVideoUnlockToken,
 } from "@/lib/rmv/accessCodes.js";
+import { resolvePlaybackMediaUrl } from "@/lib/media/storage.js";
 
 export async function GET(req, context) {
-  if (!checkRateLimit(rateLimitKey(req, "rmv_req_public"), 120, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_req_public"), 120, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 
@@ -109,7 +110,10 @@ export async function GET(req, context) {
       title: video?.title || "Review request",
       brief: request.goals || "",
       description: video?.description || "",
-      blobUrl: video?.blob_url || video?.blobUrl || "",
+      blobUrl: video
+        ? resolvePlaybackMediaUrl(video, { isPrivate: visibility === "private" || !isPublicVideo })
+        : "",
+      thumbnailUrl: video?.thumbnail_url || video?.thumbnailUrl || "",
       panoramaVideoId: video?.panorama_video_id || video?.panoramaVideoId || "",
       isPublic: isPublicVideo,
       reviewMode: request.review_mode || request.reviewMode || "full",

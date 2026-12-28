@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { put } from "@vercel/blob/client";
+import { uploadSignedMediaFile } from "@/lib/media/uploadClient";
 import { EVM_CHAIN_CONFIG, SOLANA_NETWORK_CONFIG } from "@/lib/revenue/splitter";
 import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
 import {
@@ -163,26 +163,18 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ filename: file.name, sizeBytes: file.size }),
+        body: JSON.stringify({ filename: file.name, sizeBytes: file.size, title: title.trim() }),
       });
       const signJson = await signRes.json().catch(() => ({}));
       if (!signRes.ok) {
         throw new Error(signJson.error || "Could not prepare upload");
       }
 
-      if (signJson.provider !== "vercel-blob" || !signJson.clientToken) {
-        throw new Error(signJson.note || "Video storage is not configured in this environment.");
-      }
-
       setUploadPct(1);
-      const uploaded = await put(signJson.storageKey, file, {
-        access: "public",
-        token: signJson.clientToken,
-        onUploadProgress: (evt) => {
-          if (evt?.percentage != null) {
-            setUploadPct(Math.min(100, Math.round(evt.percentage)));
-          }
-        },
+      const uploaded = await uploadSignedMediaFile({
+        signJson,
+        file,
+        onProgress: (pct) => setUploadPct(Math.min(100, pct)),
       });
       setUploadPct(100);
 
@@ -191,8 +183,10 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          storageKey: signJson.storageKey,
-          blobUrl: uploaded.url,
+          storageKey: uploaded.storageKey || signJson.storageKey,
+          blobUrl: uploaded.blobUrl,
+          streamUrl: uploaded.streamUrl || "",
+          thumbnailUrl: uploaded.thumbnailUrl || "",
           title: title.trim(),
           description: description.trim(),
           filename: file.name,

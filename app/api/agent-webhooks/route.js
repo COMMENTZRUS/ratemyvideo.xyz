@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 import { registerAgentWebhook, listAgentWebhooks } from "@/lib/db/platformRepositories";
 
@@ -15,7 +15,7 @@ export async function GET(req) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_agt_get", session.userId), 60, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_agt_get", session.userId), 60, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const webhooks = await listAgentWebhooks(session.userId);
@@ -27,7 +27,7 @@ export async function POST(req) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_agt_post", session.userId), 30, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_agt_post", session.userId), 30, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const parsed = await parseJsonBody(req, postSchema);

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { put } from "@vercel/blob/client";
+import { uploadSignedMediaFile } from "@/lib/media/uploadClient";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
@@ -44,39 +44,31 @@ export function MyVideosTab({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ filename: file.name, sizeBytes: file.size }),
+        body: JSON.stringify({ filename: file.name, sizeBytes: file.size, title: title.trim() }),
       });
       const signJson = await signRes.json().catch(() => ({}));
       if (!signRes.ok) {
         throw new Error(signJson.error || "Could not prepare upload");
       }
 
-      let blobUrl = "";
-      if (signJson.provider === "vercel-blob" && signJson.clientToken) {
-        setUploadPct(1);
-        flash("ok", "Uploading video file…");
-        const uploaded = await put(signJson.storageKey, file, {
-          access: "public",
-          token: signJson.clientToken,
-          onUploadProgress: (evt) => {
-            if (evt?.percentage != null) {
-              setUploadPct(Math.min(100, Math.round(evt.percentage)));
-            }
-          },
-        });
-        blobUrl = uploaded.url;
-        setUploadPct(100);
-      } else {
-        throw new Error(signJson.note || "Video storage is not configured in this environment.");
-      }
+      setUploadPct(1);
+      flash("ok", "Uploading video file…");
+      const uploaded = await uploadSignedMediaFile({
+        signJson,
+        file,
+        onProgress: (pct) => setUploadPct(Math.min(100, pct)),
+      });
+      setUploadPct(100);
 
       const vRes = await fetch("/api/videos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          storageKey: signJson.storageKey,
-          blobUrl,
+          storageKey: uploaded.storageKey || signJson.storageKey,
+          blobUrl: uploaded.blobUrl,
+          streamUrl: uploaded.streamUrl || "",
+          thumbnailUrl: uploaded.thumbnailUrl || "",
           title: title.trim(),
           description: description.trim(),
           filename: file.name,

@@ -11,5 +11,8 @@ export async function GET(req) {
   const { searchParams } = new URL(req.url);
   const limit = Number(searchParams.get("limit") || "40");
   const videos = await listPublicVideos(limit);
-  return NextResponse.json({ videos });
+  return NextResponse.json(
+    { videos },
+    { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } },
+  );
 }

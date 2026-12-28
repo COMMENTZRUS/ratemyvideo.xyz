@@ -8,6 +8,30 @@ import { VideoCommentPool } from "@/components/VideoCommentPool";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
 import styles from "@/app/v2/v2.module.css";
 
+function StaticVideoCardTile({ thumbnailUrl, title }) {
+  if (thumbnailUrl) {
+    return <img className={styles.thumbVideo} src={thumbnailUrl} alt={title || "Video thumbnail"} loading="lazy" />;
+  }
+  return (
+    <div
+      className={styles.thumbVideo}
+      aria-hidden="true"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "linear-gradient(135deg, #0f2537 0%, #1b4d6e 55%, #163a52 100%)",
+        color: "rgba(255, 255, 255, 0.85)",
+        fontWeight: 700,
+        fontSize: "0.85rem",
+        letterSpacing: "0.02em",
+      }}
+    >
+      <span>VIDEO CUT</span>
+    </div>
+  );
+}
+
 export function LatestCutsShowcase({
   discoverLoading,
   discoverVideos,
@@ -55,10 +79,10 @@ export function LatestCutsShowcase({
                   onClick={() => openWatchVideo(v)}
                 >
                   {ytId ? (
-                    <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} />
-                  ) : v.blob_url ? (
-                    <video className={styles.thumbVideo} src={v.blob_url} muted playsInline preload="metadata" />
-                  ) : null}
+                    <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} loading="lazy" />
+                  ) : (
+                    <StaticVideoCardTile thumbnailUrl={v.thumbnail_url || v.thumbnailUrl || ""} title={v.title} />
+                  )}
                   {ytId ? <span className={styles.ytBadge}>YouTube</span> : null}
                   <span className={styles.thumbPlay}>
                     <span className={styles.playCircle} aria-hidden="true">
@@ -248,10 +272,10 @@ export function StudioWatchView({
                   onClick={() => openWatchVideo(v)}
                 >
                   {ytId ? (
-                    <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} />
-                  ) : v.blob_url ? (
-                    <video className={styles.thumbVideo} src={v.blob_url} muted playsInline preload="metadata" />
-                  ) : null}
+                    <img className={styles.thumbVideo} src={youtubeThumbnailUrl(ytId)} alt={v.title} loading="lazy" />
+                  ) : (
+                    <StaticVideoCardTile thumbnailUrl={v.thumbnail_url || v.thumbnailUrl || ""} title={v.title} />
+                  )}
                   {ytId ? <span className={styles.ytBadge}>YouTube</span> : null}
                   <span className={styles.thumbPlay}>
                     <span className={styles.playCircle} aria-hidden="true">

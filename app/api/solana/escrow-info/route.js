@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
 import { getReviewRequestById } from "@/lib/db/repositories";
 import { getLatestBountyForRequest } from "@/lib/db/settlementRepositories";
@@ -13,7 +13,7 @@ export async function GET(req) {
   const session = await getSession();
   if (!session?.userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  if (!checkRateLimit(rateLimitKey(req, "rmv_escrow_info", session.userId), 60, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_escrow_info", session.userId), 60, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 
@@ -88,10 +88,13 @@ export async function GET(req) {
     );
   }
 
-  return NextResponse.json({
-    configured: anyRailConfigured,
-    ...common,
-    ...buildEscrowFundingParams(bounty.amount_cents),
-    rail: bountyFamily === "evm" ? "evm_usdc" : bountyAsset === "SOL" ? "solana_privy" : "solana_usdc",
-  });
+  return NextResponse.json(
+    {
+      configured: anyRailConfigured,
+      ...common,
+      ...buildEscrowFundingParams(bounty.amount_cents),
+      rail: bountyFamily === "evm" ? "evm_usdc" : bountyAsset === "SOL" ? "solana_privy" : "solana_usdc",
+    },
+    { headers: { "Cache-Control": "private, max-age=15, stale-while-revalidate=60" } },
+  );
 }

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
 import {
   canonicalYouTubeWatchUrl,
@@ -9,7 +9,7 @@ import {
 } from "@/lib/videoSource";
 
 export async function GET(req) {
-  if (!checkRateLimit(rateLimitKey(req, "rmv_yt_meta"), 60, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_yt_meta"), 60, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
 

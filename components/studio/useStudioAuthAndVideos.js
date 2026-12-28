@@ -3,17 +3,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clearWebDelegatedSession } from "@commentzrus/protocol-sdk/browser";
 import { createServerSession } from "@/components/studio/studioConstants";
+import { useSession } from "@/components/SessionContext";
 
 export function useStudioAuthAndVideos({ hasPrivy, privy, solanaWallets, onVideoDeleted }) {
   const toastTimerRef = useRef(null);
   const autoSyncRef = useRef("");
   const signinPromptedRef = useRef(false);
 
+  const {
+    sessionUser,
+    loading: sessionLoading,
+    refreshSession: loadSession,
+    setSessionUser,
+  } = useSession();
+
   const [view, setView] = useState("post");
   const [toast, setToast] = useState({ type: "", text: "" });
   const [copiedKey, setCopiedKey] = useState("");
-  const [sessionUser, setSessionUser] = useState(null);
-  const [sessionLoading, setSessionLoading] = useState(true);
   const [syncingAuth, setSyncingAuth] = useState(false);
   const [myVideos, setMyVideos] = useState([]);
   const [discoverVideos, setDiscoverVideos] = useState([]);
@@ -40,22 +46,6 @@ export function useStudioAuthAndVideos({ hasPrivy, privy, solanaWallets, onVideo
 
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-  }, []);
-
-  const loadSession = useCallback(async () => {
-    try {
-      const res = await fetch("/api/session", { credentials: "include" });
-      if (!res.ok) {
-        setSessionUser(null);
-        return null;
-      }
-      const data = await res.json();
-      setSessionUser(data.user || null);
-      return data.user || null;
-    } catch {
-      setSessionUser(null);
-      return null;
-    }
   }, []);
 
   const refreshDiscover = useCallback(async () => {
@@ -110,16 +100,8 @@ export function useStudioAuthAndVideos({ hasPrivy, privy, solanaWallets, onVideo
   );
 
   useEffect(() => {
-    let active = true;
-    (async () => {
-      setSessionLoading(true);
-      await Promise.all([loadSession(), refreshDiscover()]);
-      if (active) setSessionLoading(false);
-    })();
-    return () => {
-      active = false;
-    };
-  }, [loadSession, refreshDiscover]);
+    void refreshDiscover();
+  }, [refreshDiscover]);
 
   const sessionUserId = sessionUser?.id || "";
   useEffect(() => {

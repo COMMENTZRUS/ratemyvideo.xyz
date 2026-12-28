@@ -9,5 +9,8 @@ export async function GET(req) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const templates = await listReviewTemplates();
-  return NextResponse.json({ templates });
+  return NextResponse.json(
+    { templates },
+    { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } },
+  );
 }

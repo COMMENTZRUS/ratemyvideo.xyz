@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getSession } from "@/lib/auth/session";
 import { isRmvAdmin } from "@/lib/auth/rmvAdmin";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
 import {
   checkVideoAccess,
@@ -16,7 +16,7 @@ export async function POST(req, context) {
   if (!session?.userId) {
     return NextResponse.json({ error: "Sign in to upvote comments" }, { status: 401 });
   }
-  if (!checkRateLimit(rateLimitKey(req, "rmv_rev_vote", session.userId), 90, 60_000)) {
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_rev_vote", session.userId), 90, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
   const { id } = await context.params;

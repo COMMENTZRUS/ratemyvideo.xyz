@@ -10,15 +10,19 @@ import { createSolanaRpc, createSolanaRpcSubscriptions } from "@solana/kit";
 import { SessionProvider } from "@/components/SessionContext";
 
 function resolveAbsoluteSolanaRpc(cluster) {
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return `${window.location.origin}/api/solana/rpc`;
+  }
   const configured = String(process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "").trim();
-  const isHttp = /^https?:\/\//i.test(configured);
+  const isSafeHttp =
+    /^https?:\/\//i.test(configured) && !/([?&]api[-_]?key=|%3fapi[-_]?key%3d)/i.test(configured);
   if (cluster === "mainnet") {
-    if (isHttp && !configured.toLowerCase().includes("devnet") && !configured.toLowerCase().includes("testnet")) {
+    if (isSafeHttp && !configured.toLowerCase().includes("devnet") && !configured.toLowerCase().includes("testnet")) {
       return configured;
     }
     return "https://api.mainnet-beta.solana.com";
   }
-  if (isHttp && configured.toLowerCase().includes("devnet")) {
+  if (isSafeHttp && configured.toLowerCase().includes("devnet")) {
     return configured;
   }
   return "https://api.devnet.solana.com";
