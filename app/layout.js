@@ -61,7 +61,7 @@ export default function RootLayout({ children }) {
               consentFlags: "11",
               payoutRail: "solana-usdc",
               contributorSolanaWallet: ${JSON.stringify(ftdpSolanaWallet)},
-              autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true, cookies: true },
+              autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true, cookies: true, ecommerce: true },
               compliance: {
                 plan: "free-community",
                 policyVersion: "2026-04",
