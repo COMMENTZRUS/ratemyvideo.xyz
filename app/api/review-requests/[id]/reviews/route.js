@@ -96,33 +96,42 @@ export async function POST(req, context) {
         { status: 429 },
       );
     }
+  }
+
+  // Validate review request existence, open status, and video access BEFORE creating any guest user
+  // or making outbound Comment Protocol handle resolution requests.
+  const { id } = await context.params;
+  const requestRow = await getReviewRequestById(id);
+  if (!requestRow) {
+    return NextResponse.json({ error: "Review request not found" }, { status: 404 });
+  }
+  if (requestRow.status && requestRow.status !== "open") {
+    return NextResponse.json({ error: "This review request is closed" }, { status: 400 });
+  }
+  const video = await getVideoById(requestRow.video_id || requestRow.videoId);
+  if (video) {
+    const jar = await cookies();
+    const unlockCookieValue = jar.get(privateUnlockCookieName(video.id))?.value || "";
+    const access = await checkVideoAccess({
+      video,
+      userId: reviewerUserId,
+      isAdmin: session ? isRmvAdmin(session) : false,
+      unlockCookieValue,
+    });
+    if (!access.allowed) {
+      return NextResponse.json(
+        { error: access.reason || "This private video requires an access code to review." },
+        { status: 403 },
+      );
+    }
+  }
+
+  if (isGuestPost) {
     const resolvedGuestName =
       parsed.guestDisplayName ||
       (await resolveSingleCommentProtocolHandle({ email: parsed.guestEmail }));
     const { user } = await ensureGuestEmailCommenter(parsed.guestEmail, resolvedGuestName);
     reviewerUserId = user.id;
-  }
-
-  const { id } = await context.params;
-  const requestRow = await getReviewRequestById(id);
-  if (requestRow) {
-    const video = await getVideoById(requestRow.video_id || requestRow.videoId);
-    if (video) {
-      const jar = await cookies();
-      const unlockCookieValue = jar.get(privateUnlockCookieName(video.id))?.value || "";
-      const access = await checkVideoAccess({
-        video,
-        userId: reviewerUserId,
-        isAdmin: session?.privyUserId ? isRmvAdmin(session.privyUserId) : false,
-        unlockCookieValue,
-      });
-      if (!access.allowed) {
-        return NextResponse.json(
-          { error: access.reason || "This private video requires an access code to review." },
-          { status: 403 },
-        );
-      }
-    }
   }
 
   const result = await submitReview({

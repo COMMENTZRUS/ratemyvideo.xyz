@@ -9,6 +9,7 @@ import {
 } from "@privy-io/react-auth/solana";
 import { Connection, PublicKey, Transaction } from "@solana/web3.js";
 import { sendPrivySolanaTransaction } from "@/lib/solana/privySolana";
+import { useAuthMode } from "@/components/AuthModeContext";
 import {
   browserSolanaRpcUrl,
   centsToMicroUsdc,
@@ -16,13 +17,14 @@ import {
   createSplTransferCheckedInstruction,
   deriveAssociatedTokenAddress,
   encodeErc20TransferCall,
+  waitForSolanaTxConfirmed,
 } from "@/lib/usdc/escrowClient";
 
-const HAS_PRIVY = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
 const TIP_PRESETS = [1, 5, 10, 25];
 
 export function UsdcTipButton(props) {
-  if (!HAS_PRIVY) {
+  const { hasPrivy } = useAuthMode();
+  if (!hasPrivy) {
     return (
       <UsdcTipButtonInner
         {...props}
@@ -69,6 +71,7 @@ function UsdcTipButtonInner({
   const [rail, setRail] = useState("solana"); // "solana" | "base" | "ethereum"
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
+  const [pendingTip, setPendingTip] = useState(null); // { txResult, amountCents, note }
   const [status, setStatus] = useState({ type: "", text: "", explorerUrl: "" });
 
   const loadTipInfo = useCallback(async () => {
@@ -95,6 +98,7 @@ function UsdcTipButtonInner({
 
   useEffect(() => {
     setTipInfo(null);
+    setPendingTip(null);
   }, [recipientUserId, videoId, reviewId]);
 
   useEffect(() => {
@@ -184,7 +188,7 @@ function UsdcTipButtonInner({
 
     if (!signature) throw new Error("Transaction was not confirmed by wallet.");
 
-    return {
+    const txResult = {
       txRef: signature,
       fromWallet: payerAddress,
       toWallet: solDest,
@@ -192,6 +196,14 @@ function UsdcTipButtonInner({
       network,
       chainId: null,
     };
+    setPendingTip({ txResult, amountCents, note: note.trim() });
+    setStatus({
+      type: "ok",
+      text: "USDC tip submitted — waiting for Solana confirmation…",
+      explorerUrl: "",
+    });
+    await waitForSolanaTxConfirmed(conn, signature, 25_000);
+    return txResult;
   }
 
   async function sendEvmUsdcTip(targetRail) {
@@ -282,6 +294,53 @@ function UsdcTipButtonInner({
     };
   }
 
+  async function verifyAndRecordTip({ txResult, amountCents: cents, note: tipNote }) {
+    const res = await fetch("/api/tips", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        toUserId: recipientUserId,
+        videoId,
+        reviewId,
+        amountCents: cents,
+        ...txResult,
+        note: tipNote,
+      }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(j.error || "Tip sent on-chain, but could not record receipt yet.");
+    }
+
+    setPendingTip(null);
+    setNote("");
+    setCustomAmount("");
+    setStatus({
+      type: "ok",
+      text: `Tipped $${(cents / 100).toFixed(2)} USDC to ${recipientHandle}!`,
+      explorerUrl: j.tip?.explorerUrl || "",
+    });
+    await loadTipInfo();
+  }
+
+  async function handleRetryVerifyTip() {
+    if (!pendingTip) return;
+    setSending(true);
+    setStatus({ type: "", text: "", explorerUrl: "" });
+    try {
+      await verifyAndRecordTip(pendingTip);
+    } catch (err) {
+      setStatus({
+        type: "error",
+        text: err?.message || "Verification still pending — try again in a few seconds.",
+        explorerUrl: "",
+      });
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function handleSendTip(e) {
     e.preventDefault();
     if (amountCents < 10) {
@@ -293,33 +352,9 @@ function UsdcTipButtonInner({
     try {
       const txResult =
         rail === "solana" ? await sendSolanaUsdcTip() : await sendEvmUsdcTip(rail);
-
-      const res = await fetch("/api/tips", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          toUserId: recipientUserId,
-          videoId,
-          reviewId,
-          amountCents,
-          ...txResult,
-          note: note.trim(),
-        }),
-      });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(j.error || "Tip sent on-chain, but could not record receipt.");
-      }
-
-      setNote("");
-      setCustomAmount("");
-      setStatus({
-        type: "ok",
-        text: `Tipped $${(amountCents / 100).toFixed(2)} USDC to ${recipientHandle}!`,
-        explorerUrl: j.tip?.explorerUrl || "",
-      });
-      await loadTipInfo();
+      const pending = { txResult, amountCents, note: note.trim() };
+      setPendingTip(pending);
+      await verifyAndRecordTip(pending);
     } catch (err) {
       setStatus({
         type: "error",
@@ -351,8 +386,9 @@ function UsdcTipButtonInner({
           className="summary-box"
           style={{
             marginTop: "0.55rem",
-            minWidth: 280,
-            maxWidth: 380,
+            width: "min(280px, calc(100vw - 2rem))",
+            minWidth: "min(280px, calc(100vw - 2rem))",
+            maxWidth: "min(280px, calc(100vw - 2rem))",
             background: "rgba(255,255,255,0.97)",
             border: "1px solid rgba(14,132,204,0.28)",
             borderRadius: 12,
@@ -460,15 +496,28 @@ function UsdcTipButtonInner({
                 style={{ fontSize: "0.82rem", padding: "0.4rem 0.55rem" }}
               />
 
-              <button
-                type="submit"
-                className="btn btn-primary btn-sm"
-                disabled={sending || amountCents < 10}
-              >
-                {sending
-                  ? "Sending USDC…"
-                  : `Send $${(amountCents / 100).toFixed(2)} USDC Tip`}
-              </button>
+              {pendingTip ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={sending}
+                  onClick={handleRetryVerifyTip}
+                >
+                  {sending
+                    ? "Verifying receipt…"
+                    : `Retry Verify Receipt (${String(pendingTip.txResult?.txRef || "").slice(0, 8)}…)`}
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={sending || amountCents < 10}
+                >
+                  {sending
+                    ? "Sending USDC…"
+                    : `Send $${(amountCents / 100).toFixed(2)} USDC Tip`}
+                </button>
+              )}
 
               {status.text ? (
                 <p

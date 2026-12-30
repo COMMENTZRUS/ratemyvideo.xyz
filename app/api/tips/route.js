@@ -19,7 +19,11 @@ import {
   getTipSummary,
   recordUsdcTip,
   resolveRecipientTipWallets,
+  verifyTipTargetOwnership,
 } from "@/lib/db/tipRepositories";
+import { isTxRefUsed } from "@/lib/db/settlementRepositories";
+
+export const maxDuration = 60;
 
 const postSchema = z.object({
   toUserId: z.string().trim().min(1, "Recipient is required").max(64),
@@ -51,6 +55,9 @@ export async function GET(req) {
   ]);
 
   const solNet = getSolanaNetwork();
+  const canonicalSol = resolveCanonicalSolanaUsdcMint(solNet);
+  const effectiveSolNet = canonicalSol.ok ? canonicalSol.network : solNet;
+  const effectiveSolMint = canonicalSol.ok ? canonicalSol.usdcMint : getSolanaUsdcMint(solNet);
   const mainnetOnly = isProductionMainnetMode();
   const evmRails = mainnetOnly
     ? {
@@ -68,9 +75,9 @@ export async function GET(req) {
     summary,
     rails: {
       solana: {
-        network: solNet,
+        network: effectiveSolNet,
         rpcUrl: getPublicSolanaRpcUrl(),
-        usdcMint: getSolanaUsdcMint(solNet),
+        usdcMint: effectiveSolMint,
       },
       evm: evmRails,
     },
@@ -92,6 +99,18 @@ export async function POST(req) {
     return NextResponse.json({ error: "You cannot tip your own account." }, { status: 400 });
   }
 
+  // Verify referenced video/review actually exists and belongs to toUserId
+  if (body.videoId || body.reviewId) {
+    const ownership = await verifyTipTargetOwnership({
+      videoId: body.videoId,
+      reviewId: body.reviewId,
+      toUserId: body.toUserId,
+    });
+    if (!ownership.ok) {
+      return NextResponse.json({ error: ownership.error }, { status: ownership.status || 400 });
+    }
+  }
+
   // Ensure toWallet matches the recipient's registered claimable wallet
   const wallets = await resolveRecipientTipWallets(body.toUserId);
   const expectedWallet =
@@ -107,8 +126,21 @@ export async function POST(req) {
     );
   }
 
+  // Block self-tips by wallet address even for unauthenticated tippers
+  if (body.fromWallet.trim().toLowerCase() === expectedWallet.toLowerCase()) {
+    return NextResponse.json({ error: "You cannot tip your own wallet." }, { status: 400 });
+  }
+
   const minMicroUsdc = centsToMicroUsdc(body.amountCents);
   const normalizedTxRef = normalizeTxRef(body.txRef, body.chainFamily);
+
+  // Pre-check replay BEFORE making expensive upstream RPC verification calls
+  if (await isTxRefUsed(normalizedTxRef, body.chainFamily)) {
+    return NextResponse.json(
+      { error: "This transaction has already been recorded." },
+      { status: 409 },
+    );
+  }
 
   let verifiedTxRef = normalizedTxRef;
   let verifiedFromWallet = body.fromWallet.trim();

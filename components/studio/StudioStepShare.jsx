@@ -86,7 +86,7 @@ export function StudioStepShare({
             </div>
           </div>
           {(published.accessCodes || []).map((c) => {
-            const directUnlock = `${published.videoShareUrl}?code=${encodeURIComponent(c.code)}`;
+            const directUnlock = `${published.videoShareUrl}#code=${encodeURIComponent(c.code)}`;
             return (
               <div
                 key={c.id}

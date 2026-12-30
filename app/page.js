@@ -1,6 +1,7 @@
 import { V2StudioClient } from "@/components/V2StudioClient";
+import { isPrivyConfigured } from "@/lib/auth/privy";
 
 export default function HomePage() {
-  const hasPrivy = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
+  const hasPrivy = isPrivyConfigured();
   return <V2StudioClient hasPrivy={hasPrivy} />;
 }

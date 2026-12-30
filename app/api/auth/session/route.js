@@ -1,17 +1,19 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createSession, clearSession } from "@/lib/auth/session";
-import { ensureUser } from "@/lib/db/repositories";
+import { ensureUser, markUsersHandleSyncChecked } from "@/lib/db/repositories";
 import {
   fetchVerifiedPrivyUser,
   getClaimSubject,
   isCommenterPrivyConfigured,
   isCommenterPrivyServerVerificationConfigured,
+  isCreatorPrivyConfigured,
+  isCreatorPrivyServerVerificationConfigured,
   isPrivyServerVerificationConfigured,
   verifyPrivyAccessTokenWithSource,
 } from "@/lib/auth/privy";
 import { checkRateLimitAsync } from "@/lib/security/rateLimit";
-import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
+import { assertSameOriginMutation, parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 import { resolveSingleCommentProtocolHandle } from "@/lib/commentProtocol/handleSync";
 
 const schema = z.object({
@@ -23,6 +25,9 @@ const schema = z.object({
 });
 
 export async function POST(req) {
+  const originCheck = assertSameOriginMutation(req);
+  if (!originCheck.ok) return originCheck.response;
+
   if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_auth_session"), 40, 60_000))) {
     return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
   }
@@ -34,12 +39,15 @@ export async function POST(req) {
 
   const isProd = process.env.NODE_ENV === "production";
   const explicitStrict = process.env.REQUIRE_PRIVY_SERVER_VERIFICATION === "true";
+  const allowInsecureDevAuth = !isProd && process.env.ALLOW_INSECURE_DEV_AUTH === "true";
   const serverConfigured = isPrivyServerVerificationConfigured();
-  const requireVerification = isProd || explicitStrict || serverConfigured;
+  const requireVerification = isProd || explicitStrict || serverConfigured || !allowInsecureDevAuth;
 
   let resolvedPrivyUserId = "";
   let resolvedEmail = "";
   let resolvedWallet = "";
+  let resolvedAuthSource = preferredRole;
+  let resolvedPrivyAppId = "";
 
   if (requireVerification) {
     if (
@@ -51,6 +59,18 @@ export async function POST(req) {
         {
           error:
             "Commenter sign-in server secret (COMMENT_PROTOCOL_PRIVY_APP_SECRET) is not configured.",
+        },
+        { status: 503 },
+      );
+    }
+    if (
+      preferredRole === "creator" &&
+      isCreatorPrivyConfigured() &&
+      !isCreatorPrivyServerVerificationConfigured()
+    ) {
+      return NextResponse.json(
+        {
+          error: "Creator sign-in server secret (PRIVY_APP_SECRET) is not configured.",
         },
         { status: 503 },
       );
@@ -69,10 +89,17 @@ export async function POST(req) {
         { status: 401 },
       );
     }
+    const expectedSource =
+      preferredRole === "commenter" && isCommenterPrivyConfigured() ? "commenter" : "creator";
+    if (isCommenterPrivyConfigured() && verified.source !== expectedSource) {
+      return NextResponse.json({ error: "Privy app role mismatch." }, { status: 401 });
+    }
     if (payload.privyUserId && payload.privyUserId !== subject) {
       return NextResponse.json({ error: "Token subject mismatch." }, { status: 401 });
     }
     resolvedPrivyUserId = subject;
+    resolvedAuthSource = verified.source;
+    resolvedPrivyAppId = verified.appId || "";
 
     // Strictly rely on Privy's authoritative user record — NEVER fall back to client-supplied email/wallet
     let verifiedProfile = null;
@@ -89,7 +116,7 @@ export async function POST(req) {
       resolvedWallet = "";
     }
   } else {
-    // Local dev without PRIVY_APP_SECRET only
+    // Explicit local dev opt-in (ALLOW_INSECURE_DEV_AUTH=true) without PRIVY_APP_SECRET only
     if (!payload.privyUserId) {
       return NextResponse.json({ error: "privyUserId is required in local dev mode." }, { status: 400 });
     }
@@ -108,16 +135,28 @@ export async function POST(req) {
     wallet: resolvedWallet,
     displayName: protocolUsername,
   });
+  if (!protocolUsername) {
+    await markUsersHandleSyncChecked([user.id]);
+  }
 
   await createSession({
     privyUserId: resolvedPrivyUserId,
     userId: user.id,
+    authSource: resolvedAuthSource,
+    privyAppId: resolvedPrivyAppId,
   });
 
-  return NextResponse.json({ ok: true, userId: user.id });
+  return NextResponse.json({ ok: true, userId: user.id, authSource: resolvedAuthSource });
 }
 
-export async function DELETE() {
+export async function DELETE(req) {
+  const originCheck = assertSameOriginMutation(req);
+  if (!originCheck.ok) return originCheck.response;
+
+  if (!(await checkRateLimitAsync(rateLimitKey(req, "rmv_auth_session_del"), 40, 60_000))) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
   await clearSession();
   return NextResponse.json({ ok: true });
 }

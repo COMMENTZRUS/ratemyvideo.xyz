@@ -14,7 +14,7 @@ import { ProtocolShowcase } from "@/components/ProtocolShowcase";
 import { CreateVideoLinkWizard } from "@/components/CreateVideoLinkWizard";
 import { SiteHeader } from "@/components/SiteHeader";
 import { useSession } from "@/components/SessionContext";
-import { useAuthMode } from "@/components/AuthModeContext";
+import { clearStalePrivyStorage, useAuthMode } from "@/components/AuthModeContext";
 import { TABS } from "@/components/dashboard/dashboardConstants";
 import { MyVideosTab } from "@/components/dashboard/MyVideosTab";
 import { RequestsAndAbTab } from "@/components/dashboard/RequestsAndAbTab";
@@ -197,6 +197,7 @@ function DashboardInner() {
       // continue clearing local state
     }
     resetAuthRole();
+    clearStalePrivyStorage();
     setSessionUser(null);
     setVideos([]);
     setMyRequests([]);

@@ -2,12 +2,19 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { rateLimitKey } from "@/lib/api/helpers";
-import { getSolanaNetwork, getSolanaRpcUrl } from "@/lib/solana/config.js";
+import {
+  getPublicSolanaRpcUrl,
+  getSolanaNetwork,
+  getSolanaRpcUrl,
+  redactRpcApiKey,
+} from "@/lib/solana/config.js";
 
 export const maxDuration = 60;
 
 const MAX_BODY_BYTES = 32 * 1024; // 32 KB
 const MAX_BATCH_SIZE = 3;
+
+const AUTH_REQUIRED_METHODS = new Set(["sendTransaction", "simulateTransaction"]);
 
 const ALLOWED_METHODS = new Set([
   "getLatestBlockhash",
@@ -48,7 +55,9 @@ function getAllowedSameOrigins(req) {
   if (forwardedHost && /^[a-z0-9.-]+(:\d+)?$/i.test(forwardedHost)) {
     const proto = forwardedProto === "http" ? "http" : "https";
     origins.add(`${proto}://${forwardedHost.toLowerCase()}`);
-    if (proto === "https") origins.add(`http://${forwardedHost.toLowerCase()}`);
+    if (proto === "https" && process.env.NODE_ENV !== "production") {
+      origins.add(`http://${forwardedHost.toLowerCase()}`);
+    }
   }
   const configuredAppUrl = String(process.env.NEXT_PUBLIC_APP_URL || "").trim();
   if (configuredAppUrl) {
@@ -87,8 +96,8 @@ function isVerifiedSameOrigin(req) {
   return false;
 }
 
-function getUpstreamRpcCandidates() {
-  const primary = getSolanaRpcUrl();
+function getUpstreamRpcCandidates(hasSession) {
+  const primary = hasSession ? getSolanaRpcUrl() : getPublicSolanaRpcUrl();
   const net = getSolanaNetwork();
   const fallbacks =
     net === "mainnet-beta"
@@ -203,10 +212,20 @@ export async function POST(req) {
         { status: 403 },
       );
     }
+    if (!hasSession && AUTH_REQUIRED_METHODS.has(method)) {
+      return NextResponse.json(
+        {
+          jsonrpc: "2.0",
+          error: { code: -32001, message: "Authentication required for transaction submission" },
+          id: item?.id ?? null,
+        },
+        { status: 401 },
+      );
+    }
   }
 
   const reqId = Array.isArray(payload) ? null : payload?.id ?? null;
-  const candidates = getUpstreamRpcCandidates();
+  const candidates = getUpstreamRpcCandidates(hasSession);
   let lastStatus = 502;
 
   for (const url of candidates) {
@@ -219,10 +238,11 @@ export async function POST(req) {
       });
       const text = await upstream.text();
       if (upstream.ok) {
-        // Ensure upstream returned valid JSON (never echo raw HTML error pages)
+        // Ensure upstream returned valid JSON and redact any leaked API keys/secrets
         try {
-          JSON.parse(text);
-          return new NextResponse(text, {
+          const safeText = redactRpcApiKey(text);
+          JSON.parse(safeText);
+          return new NextResponse(safeText, {
             status: 200,
             headers: { "content-type": "application/json" },
           });

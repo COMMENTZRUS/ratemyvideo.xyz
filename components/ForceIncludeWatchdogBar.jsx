@@ -19,8 +19,8 @@ import {
 } from "@/lib/commentProtocol/adapter.js";
 import { sendPrivySolanaTransaction } from "@/lib/solana/privySolana.js";
 import { browserSolanaRpcUrl, waitForSolanaTxConfirmed } from "@/lib/usdc/escrowClient.js";
+import { useAuthMode } from "@/components/AuthModeContext";
 
-const HAS_PRIVY = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
 const SPL_MEMO_V2_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
 
@@ -173,7 +173,8 @@ function detectInjectedSolanaProvider() {
 }
 
 export function ForceIncludeWatchdogBar(props) {
-  if (!HAS_PRIVY) {
+  const { hasPrivy } = useAuthMode();
+  if (!hasPrivy) {
     return (
       <ForceIncludeWatchdogBarInner
         {...props}

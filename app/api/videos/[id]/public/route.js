@@ -11,7 +11,7 @@ import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { buildProtocolEmbedSrc } from "@/lib/commentProtocol/embed";
 import { PLATFORM_FEE_BPS, computeBountyFeeSplit } from "@/lib/rmv/bountyScoring.js";
 import { privateUnlockCookieName } from "@/lib/rmv/accessCodes.js";
-import { resolvePlaybackMediaUrl } from "@/lib/media/storage.js";
+import { resolvePlaybackMediaUrl, resolveThumbnailMediaUrl } from "@/lib/media/storage.js";
 
 async function listRequestsForVideo(videoId) {
   if (hasDatabase()) {
@@ -94,7 +94,7 @@ export async function GET(req, context) {
   const session = await getSession();
   const ownerId = video.user_id || video.userId;
   const isOwner = Boolean(session?.userId && ownerId === session.userId);
-  const isAdmin = isRmvAdmin(session?.privyUserId);
+  const isAdmin = isRmvAdmin(session);
   const isPublicVideo = Boolean(video.is_public || video.isPublic);
   const visibility = video.visibility || (isPublicVideo ? "public" : "private");
   const requireAccessCode =
@@ -122,24 +122,35 @@ export async function GET(req, context) {
       unlockCookieValue,
     });
     if (!access.allowed) {
-      return NextResponse.json({
-        locked: true,
-        requiresAccessCode: true,
-        isOwner: false,
-        video: {
-          id: video.id,
-          title: "Private video",
-          isPublic: false,
-          visibility: "private",
-          requireAccessCode: true,
-          creatorHandle,
-          createdAt: video.created_at || video.createdAt,
+      return NextResponse.json(
+        {
+          locked: true,
+          requiresAccessCode: true,
+          isOwner: false,
+          video: {
+            id: video.id,
+            title: "Private video",
+            isPublic: false,
+            visibility: "private",
+            requireAccessCode: true,
+            creatorHandle,
+            createdAt: video.created_at || video.createdAt,
+          },
+          shareUrl: threadTarget.id,
         },
-        shareUrl: threadTarget.id,
-      });
+        { headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } },
+      );
     }
-  } else if (!isOwner && !isAdmin && !isPublicVideo && visibility !== "private" && openRequests.length === 0) {
-    return NextResponse.json({ error: "Video not found" }, { status: 404 });
+  } else if (
+    !isOwner &&
+    !isAdmin &&
+    (!isPublicVideo || visibility === "private") &&
+    openRequests.length === 0
+  ) {
+    return NextResponse.json(
+      { error: "Video not found" },
+      { status: 404, headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } },
+    );
   }
 
   const visibleRequests = isOwner || isAdmin ? allRequests : openRequests;
@@ -170,9 +181,14 @@ export async function GET(req, context) {
   }
 
   const isPrivateMedia = visibility === "private" || !isPublicVideo;
-  const playbackBlobUrl = resolvePlaybackMediaUrl(video, { isPrivate: isPrivateMedia });
+  const playbackBlobUrl = resolvePlaybackMediaUrl(video, {
+    isPrivate: isPrivateMedia,
+    ownerUserId: ownerId,
+  });
+  const resolvedThumbnailUrl = resolveThumbnailMediaUrl(video);
+  const hasCookie = Boolean(req.headers.get("cookie"));
   const cacheHeader =
-    isPublicVideo && visibility === "public" && !requireAccessCode && !session?.userId
+    isPublicVideo && visibility === "public" && !requireAccessCode && !session?.userId && !hasCookie
       ? "public, s-maxage=15, stale-while-revalidate=60"
       : "private, no-store";
 
@@ -185,8 +201,12 @@ export async function GET(req, context) {
         title: video.title || "Video",
         description: video.description || "",
         blobUrl: playbackBlobUrl,
-        streamUrl: isPrivateMedia ? playbackBlobUrl : video.stream_url || video.streamUrl || "",
-        thumbnailUrl: video.thumbnail_url || video.thumbnailUrl || "",
+        streamUrl: isPrivateMedia
+          ? playbackBlobUrl
+          : video.stream_url || video.streamUrl
+            ? playbackBlobUrl || video.stream_url || video.streamUrl
+            : "",
+        thumbnailUrl: resolvedThumbnailUrl,
         panoramaVideoId: video.panorama_video_id || video.panoramaVideoId || "",
         isPublic: isPublicVideo,
         visibility,
@@ -202,6 +222,6 @@ export async function GET(req, context) {
       threadTarget,
       embedSrc: buildProtocolEmbedSrc({ targetUrl: threadTarget.id }),
     },
-    { headers: { "Cache-Control": cacheHeader } },
+    { headers: { "Cache-Control": cacheHeader, Vary: "Cookie" } },
   );
 }

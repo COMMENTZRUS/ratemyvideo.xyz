@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clearWebDelegatedSession } from "@commentzrus/protocol-sdk/browser";
 import { useSession } from "@/components/SessionContext";
-import { useAuthMode } from "@/components/AuthModeContext";
+import { clearStalePrivyStorage, useAuthMode } from "@/components/AuthModeContext";
 
 export function useStudioAuthAndVideos({ hasPrivy, privy, onVideoDeleted }) {
   const toastTimerRef = useRef(null);
@@ -128,6 +128,7 @@ export function useStudioAuthAndVideos({ hasPrivy, privy, onVideoDeleted }) {
       // continue
     }
     resetAuthRole();
+    clearStalePrivyStorage();
     setSessionUser(null);
     setMyVideos([]);
     flash("ok", "Signed out.");

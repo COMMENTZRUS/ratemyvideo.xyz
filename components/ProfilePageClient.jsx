@@ -6,12 +6,12 @@ import { useSearchParams } from "next/navigation";
 import { usePrivy } from "@privy-io/react-auth";
 import { SiteHeader } from "@/components/SiteHeader";
 import { DirectMessagesPanel } from "@/components/DirectMessagesPanel";
+import { useSession } from "@/components/SessionContext";
+import { clearStalePrivyStorage, useAuthMode } from "@/components/AuthModeContext";
 import {
   clearWatchdogPosts,
   clearWebDelegatedSession,
 } from "@commentzrus/protocol-sdk/browser";
-
-const HAS_PRIVY = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
 
 function formatProfileHandle(userId) {
   const id = String(userId || "").trim();
@@ -19,7 +19,8 @@ function formatProfileHandle(userId) {
 }
 
 export function ProfilePageClient() {
-  if (!HAS_PRIVY) {
+  const { hasPrivy } = useAuthMode();
+  if (!hasPrivy) {
     return <ProfilePageInner privy={null} />;
   }
   return <ProfilePagePrivy />;
@@ -35,8 +36,9 @@ function ProfilePageInner({ privy }) {
   const initialPeer = searchParams?.get("dm") || "";
   const initialVideo = searchParams?.get("video") || "";
 
-  const [sessionUser, setSessionUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { sessionUser, loading: sessionLoading, setSessionUser } = useSession();
+  const { resetAuthRole } = useAuthMode();
+  const [profileLoading, setProfileLoading] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
   const [specialties, setSpecialties] = useState("");
@@ -52,8 +54,11 @@ function ProfilePageInner({ privy }) {
     try {
       clearWebDelegatedSession();
       await clearWatchdogPosts?.().catch(() => {});
-      await fetch("/api/auth/session", { method: "DELETE", credentials: "include" }).catch(() => {});
       await privy?.logout?.().catch(() => {});
+      clearStalePrivyStorage();
+      resetAuthRole();
+      await fetch("/api/auth/session", { method: "DELETE", credentials: "include" }).catch(() => {});
+      setSessionUser(null);
       clearWebDelegatedSession();
       if (typeof window !== "undefined") {
         window.location.href = "/";
@@ -67,19 +72,19 @@ function ProfilePageInner({ privy }) {
     setBanner({ type, text });
   }, []);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const loadProfileData = useCallback(async (user) => {
+    if (!user?.id) {
+      setDisplayName("");
+      setBio("");
+      setSpecialties("");
+      setReviewsCompleted(0);
+      setCredibility(0);
+      setMyVideos([]);
+      setProfileLoading(false);
+      return;
+    }
+    setProfileLoading(true);
     try {
-      const sRes = await fetch("/api/session", { credentials: "include" });
-      if (!sRes.ok) {
-        setSessionUser(null);
-        return;
-      }
-      const sj = await sRes.json();
-      const user = sj.user || null;
-      setSessionUser(user);
-      if (!user) return;
-
       const [pRes, vRes] = await Promise.all([
         fetch("/api/reviewer-profile", { credentials: "include" }),
         fetch("/api/videos", { credentials: "include" }),
@@ -98,15 +103,17 @@ function ProfilePageInner({ privy }) {
         setMyVideos(vj.videos || []);
       }
     } catch {
-      setSessionUser(null);
+      // keep existing state on transient fetch error
     } finally {
-      setLoading(false);
+      setProfileLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadProfileData(sessionUser);
+  }, [sessionUser, loadProfileData]);
+
+  const loading = sessionLoading || (Boolean(sessionUser?.id) && profileLoading);
 
   async function saveProfile(e) {
     e.preventDefault();

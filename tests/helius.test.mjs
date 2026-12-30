@@ -81,7 +81,7 @@ describe("Helius RPC config hygiene & API-key redaction", () => {
 });
 
 describe("Helius dynamic priority fee estimation & ComputeBudget instructions", () => {
-  it("calls getPriorityFeeEstimate with Medium + recommended on mainnet Helius RPC", async () => {
+  it("calls getPriorityFeeEstimate with recommended: true (not mutually exclusive priorityLevel) on mainnet Helius RPC", async () => {
     const k1 = Keypair.generate().publicKey;
     const k2 = Keypair.generate().publicKey;
     let capturedUrl = "";
@@ -110,7 +110,6 @@ describe("Helius dynamic priority fee estimation & ComputeBudget instructions", 
     assert.equal(capturedBody.method, "getPriorityFeeEstimate");
     assert.deepEqual(capturedBody.params[0].accountKeys, [k1.toBase58(), k2.toBase58()]);
     assert.deepEqual(capturedBody.params[0].options, {
-      priorityLevel: "Medium",
       recommended: true,
     });
   });

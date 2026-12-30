@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { SiteHeader } from "@/components/SiteHeader";
 import { VideoCommentPool } from "@/components/VideoCommentPool";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
-import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target";
+import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
 
 export function ReviewRequestPublicClient({ requestId }) {
   const router = useRouter();
@@ -94,6 +94,7 @@ export function ReviewRequestPublicClient({ requestId }) {
   }
 
   const req = data.request;
+  const canonicalThreadUrl = req.videoId ? videoThreadTarget(req.videoId).id : canonicalShareUrl;
 
   return (
     <div className="site">
@@ -236,7 +237,7 @@ export function ReviewRequestPublicClient({ requestId }) {
         requestId={requestId}
         videoId={req.videoId || ""}
         videoTitle={req.title || "Video"}
-        shareUrl={canonicalShareUrl}
+        shareUrl={canonicalThreadUrl}
         isOwner={Boolean(data.isOwner)}
         bounty={data.bounty}
         initialReviews={Array.isArray(data.reviews) ? data.reviews : []}

@@ -15,13 +15,15 @@ import {
 import {
   fetchCommentProof,
   fetchReviewRequestThread,
+  fetchTargetThread,
   postReviewRequestComment,
   voteProtocolComment,
 } from "@/lib/commentProtocol/adapter.js";
 import { getRmvAppId, safeArweaveUrl } from "@/lib/commentProtocol/constants.js";
-import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target.js";
+import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target.js";
 import { signPrivySolanaMessage } from "@/lib/solana/privySolana.js";
 import { ProtocolProofBadges, formatRelativeTime } from "@/components/ProtocolProofBadges";
+import { useAuthMode } from "@/components/AuthModeContext";
 
 const ForceIncludeWatchdogBar = dynamic(
   () => import("@/components/ForceIncludeWatchdogBar").then((m) => m.ForceIncludeWatchdogBar),
@@ -279,11 +281,22 @@ function ThreadUnavailableBanner({ onRetry }) {
   );
 }
 
-function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
+function ProtocolThreadReadOnly({ requestId, videoId = "", reviews = [] }) {
   const [thread, setThread] = useState([]);
   const [threadState, setThreadState] = useState("loading"); // loading | ready | unavailable
   const [hasWatchdogPosts, setHasWatchdogPosts] = useState(false);
-  const target = useMemo(() => reviewRequestThreadTarget(requestId), [requestId]);
+  const resolvedVideoId = useMemo(() => {
+    if (videoId) return String(videoId).trim();
+    for (const r of reviews) {
+      const vid = r?.video_id || r?.videoId;
+      if (vid) return String(vid).trim();
+    }
+    return "";
+  }, [videoId, reviews]);
+  const target = useMemo(
+    () => (resolvedVideoId ? videoThreadTarget(resolvedVideoId) : reviewRequestThreadTarget(requestId)),
+    [resolvedVideoId, requestId],
+  );
   const reviewByProtocolId = useMemo(() => {
     const m = new Map();
     for (const r of reviews) {
@@ -294,17 +307,19 @@ function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
   }, [reviews]);
 
   const reload = useCallback(async () => {
-    if (!requestId) return;
+    if (!requestId && !resolvedVideoId) return;
     setThreadState("loading");
     try {
-      const tree = await fetchReviewRequestThread(requestId);
+      const tree = resolvedVideoId
+        ? await fetchTargetThread(target.id)
+        : await fetchReviewRequestThread(requestId);
       setThread(tree);
       setThreadState("ready");
     } catch {
       setThread([]);
       setThreadState("unavailable");
     }
-  }, [requestId]);
+  }, [requestId, resolvedVideoId, target.id]);
 
   useEffect(() => {
     void reload();
@@ -367,10 +382,11 @@ function ProtocolThreadReadOnly({ requestId, reviews = [] }) {
   );
 }
 
-function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = true, onProofSynced }) {
+function ProtocolThreadInteractive({ requestId, videoId = "", reviews = [], allowInteract = true, onProofSynced }) {
   const privy = usePrivy();
   const { wallets: solanaWallets } = useSolanaWallets();
   const { signMessage: signSolanaMessage } = useSolanaSignMessage();
+  const { authRole, usesDedicatedCommenterPrivy, openCommenterLogin } = useAuthMode();
   const [thread, setThread] = useState([]);
   const [threadState, setThreadState] = useState("loading"); // loading | ready | unavailable
   const [hasWatchdogPosts, setHasWatchdogPosts] = useState(false);
@@ -380,7 +396,19 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState("");
 
-  const target = useMemo(() => reviewRequestThreadTarget(requestId), [requestId]);
+  const resolvedVideoId = useMemo(() => {
+    if (videoId) return String(videoId).trim();
+    for (const r of reviews) {
+      const vid = r?.video_id || r?.videoId;
+      if (vid) return String(vid).trim();
+    }
+    return "";
+  }, [videoId, reviews]);
+
+  const target = useMemo(
+    () => (resolvedVideoId ? videoThreadTarget(resolvedVideoId) : reviewRequestThreadTarget(requestId)),
+    [resolvedVideoId, requestId],
+  );
 
   const reviewByProtocolId = useMemo(() => {
     const m = new Map();
@@ -392,17 +420,19 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
   }, [reviews]);
 
   const load = useCallback(async () => {
-    if (!requestId) return;
+    if (!requestId && !resolvedVideoId) return;
     setThreadState("loading");
     try {
-      const tree = await fetchReviewRequestThread(requestId);
+      const tree = resolvedVideoId
+        ? await fetchTargetThread(target.id)
+        : await fetchReviewRequestThread(requestId);
       setThread(tree);
       setThreadState("ready");
     } catch {
       setThread([]);
       setThreadState("unavailable");
     }
-  }, [requestId]);
+  }, [requestId, resolvedVideoId, target.id]);
 
   useEffect(() => {
     void load();
@@ -422,7 +452,9 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
     };
   }, [thread, threadState]);
 
-  const canInteract = Boolean(allowInteract && privy.authenticated);
+  const canWriteProtocol = authRole === "commenter" || !usesDedicatedCommenterPrivy;
+  const canInteract = Boolean(allowInteract && privy.authenticated && canWriteProtocol);
+  const needsCommenterSwitch = Boolean(allowInteract && privy.authenticated && !canWriteProtocol);
 
   async function submitReply() {
     if (!canInteract) {
@@ -450,6 +482,7 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
       const token = (await getAccessToken()) || "";
       await postReviewRequestComment({
         requestId,
+        target,
         walletAddress: solAddress,
         ownerId,
         getAccessToken,
@@ -532,6 +565,27 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
       <p className="muted" style={{ fontSize: "0.82rem" }}>
         Canonical thread: <code>{target.id}</code>
       </p>
+      {needsCommenterSwitch ? (
+        <div
+          className="cta-row"
+          style={{
+            marginBottom: "0.65rem",
+            padding: "0.55rem 0.75rem",
+            borderRadius: 10,
+            background: "rgba(240, 249, 255, 0.85)",
+            border: "1px solid rgba(14, 165, 233, 0.24)",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <span className="muted" style={{ fontSize: "0.82rem" }}>
+            Signed in with Creator login. Switch to Commenter Login to upvote or reply on Comment Protocol.
+          </span>
+          <button type="button" className="btn btn-sm btn-secondary" onClick={openCommenterLogin}>
+            Switch to Commenter Login
+          </button>
+        </div>
+      ) : null}
       {hasWatchdogPosts ? (
         <ForceIncludeWatchdogBar
           targetUrl={target.id}
@@ -610,9 +664,15 @@ function ProtocolThreadInteractive({ requestId, reviews = [], allowInteract = tr
 }
 
 export function ProtocolThread(props) {
-  const hasPrivy = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
+  const { hasPrivy } = useAuthMode();
   if (!hasPrivy) {
-    return <ProtocolThreadReadOnly requestId={props.requestId} reviews={props.reviews} />;
+    return (
+      <ProtocolThreadReadOnly
+        requestId={props.requestId}
+        videoId={props.videoId}
+        reviews={props.reviews}
+      />
+    );
   }
   return <ProtocolThreadInteractive {...props} />;
 }

@@ -1,4 +1,6 @@
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import { Connection, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
+
+const SOLANA_MEMO_PROGRAM_ID = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 import { uploadSignedMediaFile } from "@/lib/media/uploadClient";
 import { EVM_CHAIN_CONFIG, SOLANA_NETWORK_CONFIG } from "@/lib/revenue/splitter";
 import {
@@ -125,6 +127,7 @@ export async function ensureStudioVideo({
         blobUrl: uploaded.blobUrl,
         streamUrl: uploaded.streamUrl || "",
         thumbnailUrl: uploaded.thumbnailUrl || "",
+        uploadReceipt: uploaded.uploadReceipt || signJson.uploadReceipt || "",
         title: title.trim(),
         description: prompt.trim(),
         filename: file.name,
@@ -177,6 +180,9 @@ export async function verifyStudioBountyDeposit(
     );
     err.pendingFundTx = pendingTx;
     throw err;
+  }
+  if (fundJson.alreadyFunded) {
+    return fundJson.txRef || pendingTx.signature;
   }
   return pendingTx.signature;
 }
@@ -294,9 +300,9 @@ export async function fundStudioBountyOnChain({
       splitMode,
     }),
   });
+  const btyJson = await btyRes.json().catch(() => ({}));
   if (!btyRes.ok) {
-    const j = await btyRes.json().catch(() => ({}));
-    throw new Error(j.error || "Could not save USDC bounty terms");
+    throw new Error(btyJson.error || "Could not save USDC bounty terms");
   }
 
   setBusyStage("Opening wallet to fund USDC prize pool…");
@@ -311,6 +317,7 @@ export async function fundStudioBountyOnChain({
       esc.error || "On-chain escrow treasury is not configured for this payment rail.",
     );
   }
+  const bountyId = String(btyJson?.bounty?.id || btyJson?.bountyId || esc?.bountyId || "").trim();
 
   if (esc.bountyStatus === "funded" || esc.bountyStatus === "settled") {
     return "";
@@ -504,6 +511,24 @@ export async function fundStudioBountyOnChain({
         amountMicroUsdc: microUsdc,
       }),
     );
+    const memoTag = bountyId
+      ? bountyId.startsWith("bty_")
+        ? bountyId
+        : `bty_${bountyId}`
+      : requestId
+        ? requestId.startsWith("req_")
+          ? requestId
+          : `req_${requestId}`
+        : "";
+    if (memoTag) {
+      tx.add(
+        new TransactionInstruction({
+          programId: SOLANA_MEMO_PROGRAM_ID,
+          keys: [{ pubkey: fromPk, isSigner: true, isWritable: false }],
+          data: new TextEncoder().encode(memoTag),
+        }),
+      );
+    }
     const { blockhash } = await conn.getLatestBlockhash("confirmed");
     tx.recentBlockhash = blockhash;
     tx.feePayer = fromPk;

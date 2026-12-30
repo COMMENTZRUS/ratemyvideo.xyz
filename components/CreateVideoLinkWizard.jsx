@@ -187,6 +187,7 @@ export function CreateVideoLinkWizard({ videos = [], onPublished, flash }) {
           blobUrl: uploaded.blobUrl,
           streamUrl: uploaded.streamUrl || "",
           thumbnailUrl: uploaded.thumbnailUrl || "",
+          uploadReceipt: uploaded.uploadReceipt || signJson.uploadReceipt || "",
           title: title.trim(),
           description: description.trim(),
           filename: file.name,

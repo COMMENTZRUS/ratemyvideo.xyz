@@ -7,6 +7,7 @@ import { getReviewRequestById } from "@/lib/db/repositories";
 import {
   getLatestBountyForRequest,
   fundBountyEscrow,
+  isTxRefRecordedForBounty,
   isTxRefUsed,
 } from "@/lib/db/settlementRepositories";
 import { verifyEscrowFundingTx, centsToLamports } from "@/lib/solana/transfers.js";
@@ -56,13 +57,30 @@ export async function POST(req, context) {
   if (!bounty) {
     return NextResponse.json({ error: "Create a bounty first" }, { status: 400 });
   }
-  if (bounty.status !== "listed") {
-    return NextResponse.json({ error: "Bounty is already funded or settled" }, { status: 409 });
-  }
 
   const bountyAsset = String(bounty.asset || "USDC").toUpperCase();
   const bountyChainFamily =
     String(bounty.chain_family || "solana").toLowerCase() === "evm" ? "evm" : "solana";
+  const normalizedTxRef = normalizeTxRef(body.txRef, bountyChainFamily);
+
+  // Idempotent 200 OK if Helius webhook (or an earlier retry) already funded this exact bounty with this txRef
+  if (bounty.status === "funded") {
+    if (await isTxRefRecordedForBounty(bounty.id, normalizedTxRef, bountyChainFamily)) {
+      return NextResponse.json({
+        ok: true,
+        alreadyFunded: true,
+        verified: true,
+        bountyId: bounty.id,
+        amountCents: bounty.amount_cents,
+        note: "Escrow was already funded on-chain with this transaction.",
+      });
+    }
+    return NextResponse.json({ error: "Bounty is already funded or settled" }, { status: 409 });
+  }
+
+  if (bounty.status !== "listed") {
+    return NextResponse.json({ error: "Bounty is already funded or settled" }, { status: 409 });
+  }
 
   // Explicitly block native-SOL rail downgrade on USDC bounties
   if (body.rail === "solana_privy" && bountyAsset !== "SOL") {
@@ -80,7 +98,6 @@ export async function POST(req, context) {
         ? "solana_privy"
         : "solana_usdc";
 
-  const normalizedTxRef = normalizeTxRef(body.txRef, bountyChainFamily);
   if (await isTxRefUsed(normalizedTxRef, bountyChainFamily)) {
     return NextResponse.json(
       { error: "Transaction signature has already been used to fund a bounty" },
@@ -216,6 +233,7 @@ export async function POST(req, context) {
     signature: normalizedTxRef,
     fromWallet: body.fromWallet,
     minLamports,
+    network: canonicalSol.network,
   });
   if (!verified.ok) {
     return NextResponse.json(

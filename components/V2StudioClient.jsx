@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePrivy, useWallets } from "@privy-io/react-auth";
 import {
@@ -110,8 +110,14 @@ function V2StudioInner({
   const [walletPickerOpen, setWalletPickerOpen] = useState(false);
   const [published, setPublished] = useState(null);
   const [bountyRefreshKey, setBountyRefreshKey] = useState(0);
+  const draftCampaignRef = useRef(draftCampaign);
+
+  useEffect(() => {
+    draftCampaignRef.current = draftCampaign;
+  }, [draftCampaign]);
 
   const clearDraftState = useCallback(() => {
+    draftCampaignRef.current = null;
     setDraftCampaign(null);
     setPendingFundTx(null);
   }, []);
@@ -119,13 +125,12 @@ function V2StudioInner({
   const handleVideoDeletedCleanup = useCallback((videoId) => {
     setSelectedExistingVideo((curr) => (curr?.id === videoId ? null : curr));
     setPublished((curr) => (curr?.video?.id === videoId ? null : curr));
-    setDraftCampaign((curr) => {
-      if (curr?.videoId === videoId) {
-        setPendingFundTx((ptx) => (ptx?.requestId === curr.requestId ? null : ptx));
-        return null;
-      }
-      return curr;
-    });
+    const currentDraft = draftCampaignRef.current;
+    if (currentDraft?.videoId === videoId) {
+      draftCampaignRef.current = null;
+      setDraftCampaign(null);
+      setPendingFundTx((ptx) => (ptx?.requestId === currentDraft.requestId ? null : ptx));
+    }
   }, []);
 
   const auth = useStudioAuthAndVideos({

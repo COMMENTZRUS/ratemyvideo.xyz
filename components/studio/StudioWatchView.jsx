@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { videoThreadTarget } from "@/lib/commentProtocol/target";
 import { pickPanoramaPlaybackId } from "@/lib/panoramaMarket";
@@ -135,6 +136,7 @@ export function StudioWatchView({
   openWatchVideo,
   onPostNew,
 }) {
+  const [seekReq, setSeekReq] = useState(null);
   return (
     <section>
       {activeWatchVideo ? (
@@ -212,11 +214,13 @@ export function StudioWatchView({
           </div>
 
           <PanoramaCreatorVideo
+            key={activeWatchVideo.id}
             compact
             panoramaVideoId={pickPanoramaPlaybackId(activeWatchVideo)}
             rmvVideoId={activeWatchVideo.id}
             fallbackBlobUrl={activeWatchVideo.blob_url || ""}
             title={activeWatchVideo.title}
+            seekToSeconds={seekReq}
           />
 
           <div style={{ marginTop: "1rem" }}>
@@ -226,6 +230,7 @@ export function StudioWatchView({
               videoTitle={activeWatchVideo.title}
               shareUrl={videoThreadTarget(activeWatchVideo.id).id}
               isOwner={myVideoIdSet.has(activeWatchVideo.id)}
+              onSeekSeconds={(sec) => setSeekReq({ seconds: sec, nonce: Date.now() })}
             />
           </div>
         </div>

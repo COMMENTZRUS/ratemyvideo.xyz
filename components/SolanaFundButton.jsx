@@ -6,7 +6,13 @@ import {
   useSignAndSendTransaction,
   useWallets as useSolanaWallets,
 } from "@privy-io/react-auth/solana";
-import { Connection, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import {
+  Connection,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  TransactionInstruction,
+} from "@solana/web3.js";
 import { sendPrivySolanaTransaction } from "@/lib/solana/privySolana";
 import {
   EVM_CHAIN_CONFIG,
@@ -28,7 +34,24 @@ import {
 const IS_MAINNET_ENV = ["mainnet", "mainnet-beta"].includes(
   String(process.env.NEXT_PUBLIC_SOLANA_NETWORK || "").trim().toLowerCase(),
 );
-const DEFAULT_EVM_CHAIN_ID = IS_MAINNET_ENV ? 8453 : 84532;
+const MEMO_PROGRAM_ID = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+
+function buildBountyMemoInstruction(fromPubkey, escrow, requestId) {
+  const rawBountyId = String(escrow?.bountyId || "").trim();
+  const rawReqId = String(escrow?.requestId || requestId || "").trim();
+  let memoText = "";
+  if (rawBountyId) {
+    memoText = rawBountyId.startsWith("bty_") ? rawBountyId : `bty_${rawBountyId}`;
+  } else if (rawReqId) {
+    memoText = rawReqId.startsWith("req_") ? rawReqId : `req_${rawReqId}`;
+  }
+  if (!memoText) return null;
+  return new TransactionInstruction({
+    keys: [{ pubkey: fromPubkey, isSigner: true, isWritable: false }],
+    programId: MEMO_PROGRAM_ID,
+    data: new TextEncoder().encode(memoText),
+  });
+}
 
 function formatSol(lamports) {
   const sol = Number(lamports || 0) / 1e9;
@@ -53,12 +76,29 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
   const [fetchingInfo, setFetchingInfo] = useState(false);
   const [escrow, setEscrow] = useState(null);
   const [infoError, setInfoError] = useState("");
-  const [selectedRail, setSelectedRail] = useState("solana_usdc"); // solana_usdc | evm_usdc | solana_privy
-  const [selectedEvmChainId, setSelectedEvmChainId] = useState(DEFAULT_EVM_CHAIN_ID);
   const [connectedSolana, setConnectedSolana] = useState("");
   const [connectedEvm, setConnectedEvm] = useState("");
   const [pendingTx, setPendingTx] = useState(null); // { signature, fromWallet, rail, chainId, network, tokenAddress }
   const [localRefresh, setLocalRefresh] = useState(0);
+
+  // Strictly lock funding rail & EVM chainId to the stored bounty's configuration
+  const selectedRail =
+    escrow?.chainFamily === "evm"
+      ? "evm_usdc"
+      : String(escrow?.asset || "USDC").toUpperCase() === "SOL"
+        ? "solana_privy"
+        : "solana_usdc";
+  const solNetMainnet =
+    IS_MAINNET_ENV ||
+    ["mainnet", "mainnet-beta"].includes(String(escrow?.solanaUsdc?.network || "").trim().toLowerCase());
+  const fallbackEvmChain = solNetMainnet ? 8453 : 84532;
+  const parsedEscrowChainId = Number(escrow?.evmUsdc?.chainId);
+  const selectedEvmChainId =
+    Number.isInteger(parsedEscrowChainId) &&
+    EVM_CHAIN_CONFIG[parsedEscrowChainId] &&
+    !(solNetMainnet && (parsedEscrowChainId === 11155111 || parsedEscrowChainId === 84532))
+      ? parsedEscrowChainId
+      : fallbackEvmChain;
 
   const privySolWallet = solanaWallets[0] || null;
   const privyEvmWallet = evmWallets[0] || null;
@@ -87,30 +127,6 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
         } else {
           setEscrow(j);
           setInfoError("");
-          const solNetMainnet =
-            IS_MAINNET_ENV ||
-            ["mainnet", "mainnet-beta"].includes(String(j.solanaUsdc?.network || "").trim().toLowerCase());
-          const fallbackEvmChain = solNetMainnet ? 8453 : 84532;
-          if (j.chainFamily === "evm") {
-            setSelectedRail("evm_usdc");
-            const parsedChainId = Number(j.evmUsdc?.chainId);
-            const validChainId =
-              Number.isInteger(parsedChainId) && EVM_CHAIN_CONFIG[parsedChainId]
-                ? parsedChainId
-                : fallbackEvmChain;
-            setSelectedEvmChainId(
-              solNetMainnet && (validChainId === 11155111 || validChainId === 84532)
-                ? 8453
-                : validChainId,
-            );
-          } else {
-            setSelectedEvmChainId(fallbackEvmChain);
-            if (j.asset === "SOL") {
-              setSelectedRail("solana_privy");
-            } else {
-              setSelectedRail("solana_usdc");
-            }
-          }
         }
       } catch (e) {
         if (!ac.signal.aborted) {
@@ -280,6 +296,8 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
           amountMicroUsdc: requiredMicroUsdc,
         }),
       );
+      const memoIx = buildBountyMemoInstruction(fromPubkey, escrow, requestId);
+      if (memoIx) tx.add(memoIx);
 
       let signature = "";
       if (privySolWallet && activeSolAddress === privySolWallet.address) {
@@ -317,7 +335,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
     } finally {
       setLoading(false);
     }
-  }, [escrow, activeSolAddress, privySolWallet, signAndSendTransaction, verifyOnServer, flash]);
+  }, [escrow, requestId, activeSolAddress, privySolWallet, signAndSendTransaction, verifyOnServer, flash]);
 
   const fundEvmUsdc = useCallback(async () => {
     const evmCfg = escrow?.evmUsdc;
@@ -487,6 +505,8 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
           lamports: escrow.lamports,
         }),
       );
+      const memoIx = buildBountyMemoInstruction(fromPubkey, escrow, requestId);
+      if (memoIx) tx.add(memoIx);
 
       let signature = "";
       if (privySolWallet && activeSolAddress === privySolWallet.address) {
@@ -520,7 +540,7 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
     } finally {
       setLoading(false);
     }
-  }, [escrow, activeSolAddress, privySolWallet, signAndSendTransaction, verifyOnServer, flash]);
+  }, [escrow, requestId, activeSolAddress, privySolWallet, signAndSendTransaction, verifyOnServer, flash]);
 
   const handleFund = useCallback(() => {
     if (selectedRail === "evm_usdc") return fundEvmUsdc();
@@ -555,9 +575,6 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
   ).toFixed(2);
   const solUsdcReady = Boolean(escrow.solanaUsdc?.configured);
   const evmUsdcReady = Boolean(escrow.evmUsdc?.configured);
-  const isMainnetMode =
-    IS_MAINNET_ENV ||
-    ["mainnet", "mainnet-beta"].includes(String(escrow.solanaUsdc?.network || "").trim().toLowerCase());
 
   return (
     <div style={{ marginTop: "0.6rem" }}>
@@ -571,21 +588,24 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
         <button
           type="button"
           className={selectedRail === "solana_usdc" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
-          onClick={() => setSelectedRail("solana_usdc")}
+          disabled={selectedRail !== "solana_usdc"}
+          title={selectedRail !== "solana_usdc" ? "Locked to the bounty's configured rail" : undefined}
         >
           Solana SPL USDC ({escrow.solanaUsdc?.network || "devnet"})
         </button>
         <button
           type="button"
           className={selectedRail === "evm_usdc" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
-          onClick={() => setSelectedRail("evm_usdc")}
+          disabled={selectedRail !== "evm_usdc"}
+          title={selectedRail !== "evm_usdc" ? "Locked to the bounty's configured rail" : undefined}
         >
           Ethereum / Base USDC
         </button>
         <button
           type="button"
           className={selectedRail === "solana_privy" ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary"}
-          onClick={() => setSelectedRail("solana_privy")}
+          disabled={selectedRail !== "solana_privy"}
+          title={selectedRail !== "solana_privy" ? "Locked to the bounty's configured rail" : undefined}
         >
           Native SOL ({formatSol(escrow.lamports)})
         </button>
@@ -593,20 +613,15 @@ export function SolanaFundButton({ requestId, refreshKey = 0, onFunded, flash })
 
       {selectedRail === "evm_usdc" ? (
         <div className="field" style={{ maxWidth: 320, marginBottom: "0.55rem" }}>
-          <label htmlFor={`evm-fund-chain-${requestId}`}>Ethereum / Base network</label>
+          <label htmlFor={`evm-fund-chain-${requestId}`}>Ethereum / Base network (locked to bounty)</label>
           <select
             id={`evm-fund-chain-${requestId}`}
             value={selectedEvmChainId}
-            onChange={(e) => setSelectedEvmChainId(Number(e.target.value))}
+            disabled
           >
-            <option value={8453}>Base Mainnet (ERC20 USDC)</option>
-            <option value={1}>Ethereum Mainnet (ERC20 USDC)</option>
-            {!isMainnetMode ? (
-              <>
-                <option value={84532}>Base Sepolia (Testnet USDC)</option>
-                <option value={11155111}>Ethereum Sepolia (Testnet USDC)</option>
-              </>
-            ) : null}
+            <option value={selectedEvmChainId}>
+              {EVM_CHAIN_CONFIG[selectedEvmChainId]?.name || `Chain ${selectedEvmChainId}`} (ERC20 USDC)
+            </option>
           </select>
         </div>
       ) : null}

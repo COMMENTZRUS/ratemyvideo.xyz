@@ -27,12 +27,15 @@ export async function GET(req) {
 
   const bounty = await getLatestBountyForRequest(requestId, session.userId);
   if (!bounty) {
-    return NextResponse.json({
-      configured: solanaConfigured(),
-      hasBounty: false,
-      bountyStatus: "none",
-      error: "Create a bounty first",
-    });
+    return NextResponse.json(
+      {
+        configured: solanaConfigured(),
+        hasBounty: false,
+        bountyStatus: "none",
+        error: "Create a bounty first",
+      },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 
   const bountyAsset = String(bounty.asset || "USDC").toUpperCase();
@@ -66,15 +69,19 @@ export async function GET(req) {
     termsNote: bounty.terms_note || "",
     kycRequired: false,
     kycApproved: true,
+    bountyId: bounty.id,
     requestId,
     ...dualChain,
   };
 
   if (bounty.status !== "listed") {
-    return NextResponse.json({
-      configured: anyRailConfigured,
-      ...common,
-    });
+    return NextResponse.json(
+      {
+        configured: anyRailConfigured,
+        ...common,
+      },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 
   if (!anyRailConfigured) {
@@ -84,7 +91,7 @@ export async function GET(req) {
         ...common,
         error: "On-chain escrow treasury is not configured on this deployment.",
       },
-      { status: 503 },
+      { status: 503, headers: { "Cache-Control": "private, no-store" } },
     );
   }
 
@@ -95,6 +102,6 @@ export async function GET(req) {
       ...buildEscrowFundingParams(bounty.amount_cents),
       rail: bountyFamily === "evm" ? "evm_usdc" : bountyAsset === "SOL" ? "solana_privy" : "solana_usdc",
     },
-    { headers: { "Cache-Control": "private, max-age=15, stale-while-revalidate=60" } },
+    { headers: { "Cache-Control": "private, no-store" } },
   );
 }

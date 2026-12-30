@@ -17,6 +17,21 @@ export function resolveActivePrivyAppId(role, creatorAppId, commenterAppId) {
   return cleanCreator || cleanCommenter;
 }
 
+export function hasStoredPrivySession() {
+  if (typeof window === "undefined") return false;
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith("privy:")) {
+        return true;
+      }
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+  return false;
+}
+
 export function clearStalePrivyStorage() {
   if (typeof window === "undefined") return;
   try {
@@ -35,14 +50,33 @@ export function clearStalePrivyStorage() {
   }
 }
 
-let inFlightSessionSync = null;
+export async function clearAllClientAuth(privyLogout) {
+  try {
+    await privyLogout?.();
+  } catch {
+    // ignore Privy logout errors
+  }
+  clearStalePrivyStorage();
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(AUTH_ROLE_STORAGE_KEY);
+    } catch {
+      // ignore storage restrictions
+    }
+  }
+}
+
+const inFlightSessionSyncs = new Map();
 
 /**
  * Deduplicated `/api/auth/session` sync used by `PrivyAuthBridge`, Studio, Dashboard,
  * and `VideoCommentPool` so concurrent effects never fire duplicate session POSTs.
  */
 export async function syncPrivySessionOnce({ privyUserId, privyRole = "creator", email = "", wallet = "", accessToken = "" }) {
-  if (inFlightSessionSync) return inFlightSessionSync;
+  const normalizedRole = normalizeAuthRole(privyRole);
+  const syncKey = `${normalizedRole}:${String(privyUserId || "").trim()}`;
+  const existing = inFlightSessionSyncs.get(syncKey);
+  if (existing) return existing;
   const run = (async () => {
     const res = await fetch("/api/auth/session", {
       method: "POST",
@@ -50,7 +84,7 @@ export async function syncPrivySessionOnce({ privyUserId, privyRole = "creator",
       credentials: "include",
       body: JSON.stringify({
         privyUserId,
-        privyRole: normalizeAuthRole(privyRole),
+        privyRole: normalizedRole,
         email,
         wallet,
         accessToken,
@@ -62,12 +96,12 @@ export async function syncPrivySessionOnce({ privyUserId, privyRole = "creator",
     }
     return res.json().catch(() => ({ ok: true }));
   })();
-  inFlightSessionSync = run;
+  inFlightSessionSyncs.set(syncKey, run);
   try {
     return await run;
   } finally {
-    if (inFlightSessionSync === run) {
-      inFlightSessionSync = null;
+    if (inFlightSessionSyncs.get(syncKey) === run) {
+      inFlightSessionSyncs.delete(syncKey);
     }
   }
 }

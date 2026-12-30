@@ -24,17 +24,29 @@ const MILESTONES = [
 ];
 
 function isSafeHttp(url) {
-  return typeof url === "string" && /^https?:\/\//i.test(url.trim());
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("\\\\")) return false;
+  if (/^https?:\/\//i.test(trimmed)) return true;
+  return /^\/api\/videos\/[^/?#\\]+\/media(?:[?#]|$)/i.test(trimmed);
+}
+
+function isHlsSource(url) {
+  if (typeof url !== "string") return false;
+  const clean = url.trim().split("?")[0].split("#")[0].toLowerCase();
+  return clean.endsWith(".m3u8");
 }
 
 function buildFallbackManifest({ fallbackBlobUrl, title, reviewMode, hookSeconds }) {
   if (!isSafeHttp(fallbackBlobUrl)) return null;
+  const trimmed = fallbackBlobUrl.trim();
+  const hls = isHlsSource(trimmed);
   const src =
-    reviewMode === "hook" ? hookClipUrl(fallbackBlobUrl, hookSeconds) || fallbackBlobUrl : fallbackBlobUrl;
+    reviewMode === "hook" && !hls ? hookClipUrl(trimmed, hookSeconds) || trimmed : trimmed;
   return {
     videoId: "direct-blob",
     title: title || "Video",
-    sources: [{ src, type: "video/mp4" }],
+    sources: [{ src, type: hls ? "application/vnd.apple.mpegurl" : "video/mp4" }],
     adSlots: [],
     isDirectFallback: true,
   };
@@ -450,6 +462,101 @@ function PanoramaCreatorVideoInner({
     }
   }, []);
 
+  const isAd = phase === "ad" && Boolean(activeSlot);
+  const resolvedSources = useMemo(() => {
+    if (!manifest) return [];
+    const rawSources =
+      isAd && activeSlot?.creative?.sources?.length ? activeSlot.creative.sources : manifest.sources || [];
+    return rawSources
+      .map((s) => {
+        const rawSrc = typeof s?.src === "string" ? s.src.trim() : "";
+        if (!rawSrc || rawSrc.startsWith("//") || rawSrc.startsWith("\\\\")) {
+          return { ...s, src: "" };
+        }
+        const skipPanoramaResolve = (!isAd && Boolean(manifest.isDirectFallback)) || rawSrc.startsWith("/api/");
+        const resolved = skipPanoramaResolve
+          ? isSafeHttp(rawSrc)
+            ? rawSrc
+            : ""
+          : resolvePanoramaAssetUrl(rawSrc);
+        const type = isHlsSource(resolved) ? "application/vnd.apple.mpegurl" : s.type || "video/mp4";
+        return { ...s, src: resolved, type };
+      })
+      .filter((s) => Boolean(s.src));
+  }, [manifest, isAd, activeSlot]);
+
+  const primarySrc = resolvedSources[0]?.src || "";
+  const isPrimaryHls = Boolean(primarySrc && isHlsSource(primarySrc));
+
+  // Autoplay pre-roll/mid-roll/post-roll ads with wall-clock fallback so ads never deadlock playback
+  useEffect(() => {
+    if (phase !== "ad" || !activeSlot) return undefined;
+    if (resolvedSources.length === 0) {
+      finishAd();
+      return undefined;
+    }
+    const v = videoRef.current;
+    if (v) {
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => finishAd());
+      }
+    }
+    const startupTimer = setTimeout(() => {
+      if (adElapsedRef.current < 0.25) {
+        finishAd();
+      }
+    }, 6_000);
+    const maxMs = Math.max(10, Math.min(Number(adPolicy.maxAdDurationSec) || 120, 120)) * 1_000;
+    const hardCapTimer = setTimeout(() => {
+      finishAd();
+    }, maxMs + 2_000);
+    return () => {
+      clearTimeout(startupTimer);
+      clearTimeout(hardCapTimer);
+    };
+  }, [phase, activeSlot, finishAd, adPolicy.maxAdDurationSec, resolvedSources.length]);
+
+  // Dynamically load hls.js for .m3u8 streams on browsers without native HLS (Chrome/Firefox/Edge)
+  useEffect(() => {
+    if (phase === "loading" || phase === "error" || !primarySrc || !isPrimaryHls) return undefined;
+    const video = videoRef.current;
+    if (!video) return undefined;
+    if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      if (video.src !== primarySrc) {
+        video.src = primarySrc;
+      }
+      return undefined;
+    }
+    let hls = null;
+    let cancelled = false;
+    void import("hls.js")
+      .then(({ default: Hls }) => {
+        if (cancelled || !videoRef.current) return;
+        if (!Hls || !Hls.isSupported()) return;
+        hls = new Hls({ enableWorker: true });
+        hls.loadSource(primarySrc);
+        hls.attachMedia(videoRef.current);
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (data?.fatal) {
+            hls?.destroy();
+            hls = null;
+            onVideoError();
+          }
+        });
+      })
+      .catch(() => {
+        if (!cancelled) onVideoError();
+      });
+    return () => {
+      cancelled = true;
+      if (hls) {
+        hls.destroy();
+        hls = null;
+      }
+    };
+  }, [phase, primarySrc, isPrimaryHls, onVideoError]);
+
   if (phase === "loading") {
     return (
       <div className="muted" style={{ padding: compact ? "0.5rem 0" : "0.75rem 0" }}>
@@ -465,13 +572,6 @@ function PanoramaCreatorVideoInner({
       </div>
     );
   }
-
-  const isAd = phase === "ad" && Boolean(activeSlot);
-  const rawSources =
-    isAd && activeSlot.creative?.sources?.length ? activeSlot.creative.sources : manifest.sources || [];
-  const resolvedSources = rawSources
-    .map((s) => ({ ...s, src: resolvePanoramaAssetUrl(s.src) }))
-    .filter((s) => Boolean(s.src));
 
   const canSkip = isAd && adElapsedSec >= adPolicy.skipAfterSec;
   const skipRemaining = Math.max(0, Math.ceil(adPolicy.skipAfterSec - adElapsedSec));
@@ -524,7 +624,7 @@ function PanoramaCreatorVideoInner({
       </div>
 
       <video
-        key={`${isAd ? `ad-${activeSlot?.slotId}` : `content-${manifest.videoId}`}`}
+        key={`${isAd ? `ad-${activeSlot?.slotId}` : `content-${manifest.videoId}`}-${primarySrc || "none"}`}
         ref={videoRef}
         style={{ width: "100%", display: "block", background: "#000", maxHeight: compact ? 300 : 420 }}
         controls={!isAd}
@@ -532,6 +632,12 @@ function PanoramaCreatorVideoInner({
         muted={isAd}
         playsInline
         onLoadedMetadata={handleLoadedMetadata}
+        onCanPlay={() => {
+          if (phase === "ad" && videoRef.current?.paused) {
+            const p = videoRef.current.play();
+            if (p && typeof p.catch === "function") p.catch(() => finishAd());
+          }
+        }}
         onPause={() => {
           lastAdTickRef.current = 0;
         }}
@@ -542,9 +648,11 @@ function PanoramaCreatorVideoInner({
         onEnded={onVideoEnded}
         onError={onVideoError}
       >
-        {resolvedSources.map((s) => (
-          <source key={s.src} src={s.src} type={s.type || "video/mp4"} />
-        ))}
+        {!isPrimaryHls
+          ? resolvedSources.map((s) => (
+              <source key={s.src} src={s.src} type={s.type || "video/mp4"} />
+            ))
+          : null}
       </video>
     </div>
   );

@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 import { getSession } from "@/lib/auth/session";
 import { checkRateLimitAsync } from "@/lib/security/rateLimit";
-import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
+import { assertSameOriginMutation, parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
 import { getVideoById } from "@/lib/db/repositories";
 import { redeemVideoAccessCode } from "@/lib/db/privateAccessRepositories";
 import {
@@ -16,6 +16,9 @@ const unlockSchema = z.object({
 });
 
 export async function POST(req, context) {
+  const originCheck = assertSameOriginMutation(req);
+  if (!originCheck.ok) return originCheck.response;
+
   const session = await getSession();
   const { id } = await context.params;
   const safeVideoId = String(id || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);

@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import PanoramaCreatorVideo from "@/components/PanoramaCreatorVideo";
+import { useAuthMode } from "@/components/AuthModeContext";
 import { postReviewRequestComment } from "@/lib/commentProtocol/adapter";
-import { reviewRequestThreadTarget } from "@/lib/commentProtocol/target";
+import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target";
 import { pickPanoramaPlaybackId, pickRmvVideoIdForPlayback } from "@/lib/panoramaMarket";
 import { signPrivySolanaMessage } from "@/lib/solana/privySolana";
 import { DEFAULT_SCORES, SCORE_DIMS } from "@/components/dashboard/dashboardConstants";
@@ -20,6 +21,8 @@ export function ReviewQueueTab({
   refreshLists,
   flash,
 }) {
+  const { authRole, usesDedicatedCommenterPrivy, openCommenterLogin } = useAuthMode();
+  const canWriteProtocol = authRole === "commenter" || !usesDedicatedCommenterPrivy;
   const [watchingRequestId, setWatchingRequestId] = useState("");
   const [watchSeconds, setWatchSeconds] = useState(0);
   const [reviewDrafts, setReviewDrafts] = useState({});
@@ -53,17 +56,21 @@ export function ReviewQueueTab({
         throw new Error(j.error || "Could not submit review");
       }
 
+      const reqRow = openRequests.find((item) => item.id === requestId);
+      const vidId = reqRow?.video_id || reqRow?.videoId || "";
+      const threadTarget = vidId ? videoThreadTarget(vidId) : reviewRequestThreadTarget(requestId);
       const solWallet = solanaWallets[0];
       const evmWallet = evmWallets[0];
       const walletAddress = solWallet?.address || evmWallet?.address || "";
       const ownerId = privy.user?.id || "";
       let protocolLinked = false;
-      if ((ownerId || walletAddress) && privy.authenticated && j.reviewId) {
+      if (canWriteProtocol && (ownerId || walletAddress) && privy.authenticated && j.reviewId) {
         try {
           const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
           const accessToken = (await getAccessToken()) || "";
           const posted = await postReviewRequestComment({
             requestId,
+            target: threadTarget,
             walletAddress,
             body,
             accessToken,
@@ -126,6 +133,27 @@ export function ReviewQueueTab({
       <p className="muted">
         Watch creator cuts and leave structured scores + honest notes to build credibility and earn bounties.
       </p>
+      {privy?.authenticated && !canWriteProtocol ? (
+        <div
+          className="cta-row"
+          style={{
+            marginBottom: "0.75rem",
+            padding: "0.55rem 0.75rem",
+            borderRadius: 10,
+            background: "rgba(240, 249, 255, 0.85)",
+            border: "1px solid rgba(14, 165, 233, 0.24)",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <span className="muted" style={{ fontSize: "0.84rem" }}>
+            Signed in with Creator login. Switch to Commenter Login to also mirror your reviews onto Comment Protocol.
+          </span>
+          <button type="button" className="btn btn-sm btn-secondary" onClick={openCommenterLogin}>
+            Switch to Commenter Login
+          </button>
+        </div>
+      ) : null}
       {openRequests.length === 0 ? (
         <p className="muted">No open review requests from other creators right now.</p>
       ) : (
@@ -268,8 +296,16 @@ export function ReviewQueueTab({
                     </div>
                   ) : null}
                   <CommentProtocolEmbed
-                    targetUrl={reviewRequestThreadTarget(r.id).id}
-                    shareUrl={reviewRequestThreadTarget(r.id).id}
+                    targetUrl={
+                      (r.video_id || r.videoId)
+                        ? videoThreadTarget(r.video_id || r.videoId).id
+                        : reviewRequestThreadTarget(r.id).id
+                    }
+                    shareUrl={
+                      (r.video_id || r.videoId)
+                        ? videoThreadTarget(r.video_id || r.videoId).id
+                        : reviewRequestThreadTarget(r.id).id
+                    }
                     compact
                     minHeight={360}
                     title={`Comment Protocol discussion for ${r.video_title || r.video_id}`}

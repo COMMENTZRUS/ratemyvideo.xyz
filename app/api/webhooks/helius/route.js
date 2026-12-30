@@ -61,10 +61,13 @@ export async function POST(req) {
 
   try {
     const summary = await reconcileHeliusWebhookPayload(payload);
-    return NextResponse.json(summary, { status: 200 });
+    const anyTransient =
+      Boolean(summary?.hasTransientError) ||
+      (Array.isArray(summary?.results) && summary.results.some((r) => Boolean(r?.transientError)));
+    return NextResponse.json(summary, { status: anyTransient ? 503 : 200 });
   } catch (err) {
     const safeError = redactRpcApiKey(err?.message || "Webhook reconciliation error");
     console.error("[webhooks/helius] reconciliation error:", safeError);
-    return NextResponse.json({ error: "Internal reconciliation error" }, { status: 500 });
+    return NextResponse.json({ error: "Internal reconciliation error" }, { status: 503 });
   }
 }

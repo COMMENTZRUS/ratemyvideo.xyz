@@ -103,7 +103,7 @@ export async function POST(req, context) {
     }
     resolvedChainId = null;
     resolvedNetwork = canonicalSol.network;
-    resolvedToken = canonicalSol.usdcMint;
+    resolvedToken = body.asset === "SOL" ? "" : canonicalSol.usdcMint;
   }
 
   let result;

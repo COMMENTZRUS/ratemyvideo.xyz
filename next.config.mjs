@@ -24,6 +24,71 @@ const commentProtocolOrigins = [
   ...new Set([commentProtocolOrigin, "https://www.commentprotocol.com", "https://commentprotocol.com"]),
 ].join(" ");
 
+function toCspOrigin(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  try {
+    const parsed = /^(https?|wss?):\/\//i.test(value) ? new URL(value) : new URL(`https://${value}`);
+    return parsed.origin;
+  } catch {
+    return "";
+  }
+}
+
+const customEnvConnectOrigins = [
+  toCspOrigin(process.env.NEXT_PUBLIC_SOLANA_RPC_URL),
+  toCspOrigin(process.env.R2_PUBLIC_BASE_URL),
+  toCspOrigin(process.env.BUNNY_STREAM_CDN_HOST),
+  toCspOrigin(process.env.NEXT_PUBLIC_PANORAMA_MARKET_API),
+  toCspOrigin(process.env.NEXT_PUBLIC_PANORAMA_ASSET_ORIGIN),
+].filter(Boolean);
+
+const connectSrcList = [
+  ...new Set([
+    "'self'",
+    // Privy
+    "https://auth.privy.io",
+    "https://*.privy.io",
+    "https://api.privy.io",
+    "https://*.rpc.privy.systems",
+    // WalletConnect / Reown
+    "https://*.walletconnect.com",
+    "https://*.walletconnect.org",
+    "wss://*.walletconnect.com",
+    "wss://*.walletconnect.org",
+    "https://*.reown.com",
+    // Solana & EVM RPCs
+    "https://api.mainnet-beta.solana.com",
+    "https://api.devnet.solana.com",
+    "https://*.helius-rpc.com",
+    "wss://api.mainnet-beta.solana.com",
+    "wss://api.devnet.solana.com",
+    "https://mainnet.base.org",
+    "https://eth.llamarpc.com",
+    "https://*.publicnode.com",
+    "https://*.alchemy.com",
+    "https://*.infura.io",
+    // Media & CDN
+    "https://*.blob.vercel-storage.com",
+    "https://*.r2.cloudflarestorage.com",
+    "https://*.r2.dev",
+    "https://*.b-cdn.net",
+    "https://video.bunnycdn.com",
+    // Comment Protocol & Arweave
+    ...commentProtocolOrigins.split(" "),
+    "https://arweave.net",
+    "https://*.arweave.net",
+    // Panorama
+    "https://panorama-market-api.vercel.app",
+    "https://panoramaprotocol.com",
+    // FTDP
+    "https://ftdp-node-production.up.railway.app",
+    "https://fairtradedata.org",
+    // Custom env origins
+    ...customEnvConnectOrigins,
+  ]),
+].join(" ");
+
 const cspHeader = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${commentProtocolOrigins} https://fairtradedata.org https://auth.privy.io https://challenges.cloudflare.com`,
@@ -31,7 +96,7 @@ const cspHeader = [
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: https:",
   "font-src 'self' data: https:",
-  "connect-src 'self' https://ftdp-node-production.up.railway.app https: wss:",
+  `connect-src ${connectSrcList}`,
   `frame-src 'self' ${commentProtocolOrigins} https://www.youtube.com https://www.youtube-nocookie.com https://auth.privy.io https://accounts.google.com https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com`,
   "object-src 'none'",
   "base-uri 'self'",

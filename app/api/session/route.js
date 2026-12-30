@@ -22,14 +22,17 @@ export async function GET(req) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
   const displayName = user.display_name || user.displayName || "";
+  const authSource = session.authSource || "creator";
   return NextResponse.json({
     ok: true,
+    authSource,
     user: {
       id: user.id,
       email: user.email || "",
       displayName,
       handle: publicReviewerHandle(user.id, "", displayName),
       privyUserId: user.privy_user_id || user.privyUserId,
+      authSource,
     },
   });
 }

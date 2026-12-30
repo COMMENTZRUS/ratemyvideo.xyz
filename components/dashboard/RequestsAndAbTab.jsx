@@ -50,6 +50,7 @@ export function RequestsAndAbTab({
   const [bountyDrafts, setBountyDrafts] = useState({});
   const [bountyRefreshKey, setBountyRefreshKey] = useState(0);
   const [busyAction, setBusyAction] = useState("");
+  const [partialSettlements, setPartialSettlements] = useState({});
 
   const selectedTemplate = templates.find((t) => t.slug === templateSlug);
 
@@ -274,7 +275,24 @@ export function RequestsAndAbTab({
       if (!res.ok) throw new Error(j.error || "Could not settle bounty");
       setBountyRefreshKey((k) => k + 1);
       await refreshLists();
-      flash("ok", `Settled bounty to ${j.winnerCount} top reviewer(s).`);
+      const remaining = Number(j.remainingCount || 0);
+      const hasMore = Boolean(j.hasMore || remaining > 0);
+      const total = Number(j.winnerCount || 0);
+      if (hasMore) {
+        const paid = total > 0 ? Math.max(0, total - remaining) : 0;
+        setPartialSettlements((prev) => ({ ...prev, [requestId]: { paid, total, remaining } }));
+        flash(
+          "ok",
+          `Paid ${paid}${total ? ` of ${total}` : ""} top reviewer(s). ${remaining} remaining — click "Continue / Retry Payouts" to finish.`,
+        );
+      } else {
+        setPartialSettlements((prev) => {
+          const next = { ...prev };
+          delete next[requestId];
+          return next;
+        });
+        flash("ok", `Settled bounty to ${j.winnerCount} top reviewer(s).`);
+      }
     } catch (err) {
       flash("error", err?.message || "Settlement failed.");
     } finally {
@@ -534,31 +552,69 @@ export function RequestsAndAbTab({
         {myRequests.length === 0 ? (
           <p className="muted">No review requests yet. Publish one above.</p>
         ) : (
-          myRequests.map((r) => (
-            <RequestDetailsCard
-              key={r.id}
-              request={r}
-              isExpanded={expandedRequestId === r.id}
-              expandedReviews={expandedReviews}
-              readinessData={readinessData}
-              summaryData={summaryData}
-              loadingInsight={loadingInsight}
-              bountyDraft={bountyDrafts[r.id]}
-              setBountyDraft={(next) => setBountyDrafts((d) => ({ ...d, [r.id]: next }))}
-              bountyRefreshKey={bountyRefreshKey}
-              busyAction={busyAction}
-              toggleReviews={toggleReviews}
-              reloadReviews={reloadReviews}
-              copyShareUrl={copyShareUrl}
-              updateRequestStatus={updateRequestStatus}
-              deleteRequest={deleteRequest}
-              loadSummary={loadSummary}
-              postBounty={postBounty}
-              settleRequestBounty={settleRequestBounty}
-              refreshLists={refreshLists}
-              flash={flash}
-            />
-          ))
+          myRequests.map((r) => {
+            const partial = partialSettlements[r.id] || null;
+            const showContinue =
+              r.bounty_status === "settlement_partial" || Boolean(partial && partial.remaining > 0);
+            return (
+              <div key={r.id}>
+                {showContinue ? (
+                  <div
+                    className="summary-box"
+                    style={{
+                      marginBottom: "0.5rem",
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "0.5rem",
+                    }}
+                  >
+                    <span className="muted" style={{ fontSize: "0.86rem" }}>
+                      <strong>Partial settlement:</strong>{" "}
+                      {partial?.total
+                        ? `${partial.paid} of ${partial.total} winners paid (${partial.remaining} remaining).`
+                        : "Some payouts are still pending or failed."}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={busyAction === `settle:${r.id}`}
+                      onClick={() => settleRequestBounty(r.id)}
+                    >
+                      {busyAction === `settle:${r.id}`
+                        ? "Continuing payouts…"
+                        : partial?.remaining
+                          ? `Continue / Retry Payouts (${partial.remaining} remaining)`
+                          : "Continue / Retry Payouts"}
+                    </button>
+                  </div>
+                ) : null}
+                <RequestDetailsCard
+                  request={r}
+                  isExpanded={expandedRequestId === r.id}
+                  expandedReviews={expandedReviews}
+                  readinessData={readinessData}
+                  summaryData={summaryData}
+                  loadingInsight={loadingInsight}
+                  bountyDraft={bountyDrafts[r.id]}
+                  setBountyDraft={(next) => setBountyDrafts((d) => ({ ...d, [r.id]: next }))}
+                  bountyRefreshKey={bountyRefreshKey}
+                  busyAction={busyAction}
+                  toggleReviews={toggleReviews}
+                  reloadReviews={reloadReviews}
+                  copyShareUrl={copyShareUrl}
+                  updateRequestStatus={updateRequestStatus}
+                  deleteRequest={deleteRequest}
+                  loadSummary={loadSummary}
+                  postBounty={postBounty}
+                  settleRequestBounty={settleRequestBounty}
+                  refreshLists={refreshLists}
+                  flash={flash}
+                />
+              </div>
+            );
+          })
         )}
       </section>
     </div>

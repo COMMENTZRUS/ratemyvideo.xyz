@@ -13,6 +13,7 @@ import {
   AUTH_ROLE_STORAGE_KEY,
   AuthModeContext,
   clearStalePrivyStorage,
+  hasStoredPrivySession,
   normalizeAuthRole,
   resolveActivePrivyAppId,
   syncPrivySessionOnce,
@@ -45,7 +46,7 @@ function resolveAbsoluteSolanaRpc(cluster) {
 function readStoredAuthRole() {
   if (typeof window === "undefined") return "creator";
   try {
-    return normalizeAuthRole(window.sessionStorage.getItem(AUTH_ROLE_STORAGE_KEY));
+    return normalizeAuthRole(window.localStorage.getItem(AUTH_ROLE_STORAGE_KEY));
   } catch {
     return "creator";
   }
@@ -54,7 +55,7 @@ function readStoredAuthRole() {
 function writeStoredAuthRole(role) {
   if (typeof window === "undefined") return;
   try {
-    window.sessionStorage.setItem(AUTH_ROLE_STORAGE_KEY, normalizeAuthRole(role));
+    window.localStorage.setItem(AUTH_ROLE_STORAGE_KEY, normalizeAuthRole(role));
   } catch {
     // ignore storage errors
   }
@@ -74,10 +75,20 @@ function PrivyAuthBridge({
   const privy = usePrivy();
   const { wallets: solanaWallets } = useSolanaWallets();
   const { sessionUser, loading: sessionLoading, refreshSession } = useSession();
+  const isMountedRef = useRef(true);
+  const solanaWalletsRef = useRef(solanaWallets);
+  solanaWalletsRef.current = solanaWallets;
   const handledNonceRef = useRef(0);
   const autoSyncedKeyRef = useRef("");
 
   const privyUserId = privy?.user?.id || "";
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Reset auto-sync guard when Privy logs out or switches role
   useEffect(() => {
@@ -96,7 +107,8 @@ function PrivyAuthBridge({
 
     if (privy.authenticated && privyUserId) {
       if (sessionUser?.id) return;
-      let cancelled = false;
+      const syncKey = `${authRole}:${privyUserId}`;
+      autoSyncedKeyRef.current = syncKey;
       onSyncingChange?.(true);
       onAuthError?.("");
       (async () => {
@@ -106,23 +118,22 @@ function PrivyAuthBridge({
             privyUserId,
             privyRole: authRole,
             email: privy.user?.email?.address || privy.user?.google?.email || "",
-            wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
+            wallet: solanaWalletsRef.current?.[0]?.address || privy.user?.wallet?.address || "",
             accessToken,
           });
-          if (!cancelled) {
+          if (isMountedRef.current) {
             await refreshSession();
           }
         } catch (err) {
-          if (!cancelled) {
+          autoSyncedKeyRef.current = "";
+          if (isMountedRef.current) {
             onAuthError?.(err?.message || "Could not finish sign-in.");
           }
         } finally {
-          if (!cancelled) onSyncingChange?.(false);
+          if (isMountedRef.current) onSyncingChange?.(false);
         }
       })();
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
 
     try {
@@ -130,13 +141,11 @@ function PrivyAuthBridge({
     } catch (err) {
       onAuthError?.(err?.message || "Could not open sign-in modal.");
     }
-    return undefined;
   }, [
     pendingLoginNonce,
     privy,
     privyUserId,
     authRole,
-    solanaWallets,
     sessionUser?.id,
     refreshSession,
     onPendingLoginHandled,
@@ -152,7 +161,6 @@ function PrivyAuthBridge({
     if (autoSyncedKeyRef.current === syncKey) return;
     autoSyncedKeyRef.current = syncKey;
 
-    let cancelled = false;
     onSyncingChange?.(true);
     onAuthError?.("");
     (async () => {
@@ -162,31 +170,27 @@ function PrivyAuthBridge({
           privyUserId,
           privyRole: authRole,
           email: privy.user?.email?.address || privy.user?.google?.email || "",
-          wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
+          wallet: solanaWalletsRef.current?.[0]?.address || privy.user?.wallet?.address || "",
           accessToken,
         });
-        if (!cancelled) {
+        if (isMountedRef.current) {
           await refreshSession();
         }
       } catch (err) {
-        if (!cancelled) {
+        autoSyncedKeyRef.current = "";
+        if (isMountedRef.current) {
           onAuthError?.(err?.message || "Could not finish sign-in.");
         }
       } finally {
-        if (!cancelled) onSyncingChange?.(false);
+        if (isMountedRef.current) onSyncingChange?.(false);
       }
     })();
-
-    return () => {
-      cancelled = true;
-    };
   }, [
     sessionLoading,
     sessionUser?.id,
     privy,
     privyUserId,
     authRole,
-    solanaWallets,
     refreshSession,
     onSyncingChange,
     onAuthError,
@@ -203,12 +207,24 @@ function DualPrivyShell({ children }) {
   const [authError, setAuthError] = useState("");
   const nonceCounterRef = useRef(0);
 
-  // Hydrate persisted role after mount so SSR and initial client hydration match
+  // Hydrate persisted role after mount only when an active Privy session exists,
+  // preventing logged-out visitors from double-mounting PrivyProvider.
   useEffect(() => {
     const stored = readStoredAuthRole();
-    if (stored !== "creator") {
-      setAuthRole(stored);
+    if (stored === "commenter" && hasStoredPrivySession()) {
+      setAuthRole("commenter");
     }
+    function handleStorage(event) {
+      if (event.key !== AUTH_ROLE_STORAGE_KEY) return;
+      const next = normalizeAuthRole(event.newValue);
+      if (next === "commenter" && !hasStoredPrivySession()) {
+        setAuthRole("creator");
+        return;
+      }
+      setAuthRole(next);
+    }
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
   const activeAppId = resolveActivePrivyAppId(
@@ -253,6 +269,7 @@ function DualPrivyShell({ children }) {
   }, [requestLoginForRole]);
 
   const resetAuthRole = useCallback(() => {
+    clearStalePrivyStorage();
     writeStoredAuthRole("creator");
     setAuthRole("creator");
     setPendingLoginNonce(0);

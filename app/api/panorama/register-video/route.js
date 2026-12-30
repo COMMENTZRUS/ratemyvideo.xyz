@@ -37,6 +37,16 @@ export async function POST(req) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
   }
 
+  const visibility =
+    video.visibility || (video.is_public || video.isPublic ? "public" : "private");
+  const requireAccessCode = Boolean(video.require_access_code || video.requireAccessCode);
+  if (visibility === "private" || requireAccessCode) {
+    return NextResponse.json(
+      { error: "Private or access-code-gated videos cannot be registered to Panorama." },
+      { status: 400 },
+    );
+  }
+
   const existingPanoramaId = String(video.panorama_video_id || video.panoramaVideoId || "").trim();
   const sourceUrl = parsed.blobUrl || video.blob_url || video.blobUrl || "";
 

@@ -9,6 +9,7 @@ import {
   postReviewRequestComment,
   voteProtocolComment,
 } from "@/lib/commentProtocol/adapter.js";
+import { reviewRequestThreadTarget, videoThreadTarget } from "@/lib/commentProtocol/target.js";
 import { UsdcTipButton } from "@/components/UsdcTipButton";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import { useSession } from "@/components/SessionContext";
@@ -16,10 +17,6 @@ import { useAuthMode } from "@/components/AuthModeContext";
 import styles from "./VideoCommentPool.module.css";
 
 const DIMS = ["hook", "pacing", "clarity", "emotion", "conversion"];
-const HAS_PRIVY = Boolean(
-  (process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim() ||
-    (process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_PRIVY_APP_ID || "").trim(),
-);
 
 function formatRelativeTime(iso) {
   if (!iso) return "";
@@ -37,7 +34,8 @@ function formatRelativeTime(iso) {
 }
 
 export function VideoCommentPool(props) {
-  if (!HAS_PRIVY) {
+  const { hasPrivy } = useAuthMode();
+  if (!hasPrivy) {
     return <VideoCommentPoolInner {...props} privy={null} solanaWallets={[]} />;
   }
   return <VideoCommentPoolPrivy {...props} />;
@@ -65,6 +63,7 @@ function VideoCommentPoolInner({
   const [activeTab, setActiveTab] = useState("pool");
   const [sortMode, setSortMode] = useState("rank");
   const [resolvedRequestId, setResolvedRequestId] = useState(requestId || "");
+  const [resolvedVideoId, setResolvedVideoId] = useState(videoId || "");
   const [resolvedIsOwner, setResolvedIsOwner] = useState(Boolean(isOwner));
   const [resolvingRequest, setResolvingRequest] = useState(Boolean(!requestId && videoId));
   const [reviews, setReviews] = useState(Array.isArray(initialReviews) ? initialReviews : []);
@@ -75,8 +74,15 @@ function VideoCommentPoolInner({
     Boolean((requestId || videoId) && !Array.isArray(initialReviews)),
   );
   const [loadError, setLoadError] = useState("");
-  const { sessionUser, refreshSession } = useSession();
-  const { openCommenterLogin, syncingGlobalAuth: syncingAuth } = useAuthMode();
+  const { sessionUser } = useSession();
+  const {
+    authRole,
+    hasPrivy,
+    usesDedicatedCommenterPrivy,
+    openCommenterLogin,
+    syncingGlobalAuth: syncingAuth,
+  } = useAuthMode();
+  const canWriteProtocol = authRole === "commenter" || !usesDedicatedCommenterPrivy;
 
   // Composer state
   const [body, setBody] = useState("");
@@ -99,6 +105,7 @@ function VideoCommentPoolInner({
   const [orderDirty, setOrderDirty] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  const [partialSettlement, setPartialSettlement] = useState(null);
   const [notice, setNotice] = useState({ type: "", text: "" });
   const emailInputRef = useRef(null);
   const hydratedRequestIdRef = useRef(
@@ -106,10 +113,50 @@ function VideoCommentPoolInner({
   );
 
   const effectiveRequestId = requestId || resolvedRequestId;
+  const effectiveVideoId = videoId || resolvedVideoId;
   const effectiveIsOwner = Boolean(isOwner || resolvedIsOwner);
+
+  const canonicalProtocolTarget = useMemo(() => {
+    if (effectiveVideoId) return videoThreadTarget(effectiveVideoId);
+    if (effectiveRequestId) return reviewRequestThreadTarget(effectiveRequestId);
+    return shareUrl ? { type: "url", id: shareUrl } : null;
+  }, [effectiveVideoId, effectiveRequestId, shareUrl]);
+
+  const draftStorageKey = useMemo(() => {
+    const keyId = String(effectiveRequestId || effectiveVideoId || "").trim();
+    return keyId ? `rmv_comment_draft_v1:${keyId}` : "";
+  }, [effectiveRequestId, effectiveVideoId]);
+
+  useEffect(() => {
+    if (!draftStorageKey || typeof window === "undefined") return;
+    try {
+      const saved = window.sessionStorage.getItem(draftStorageKey);
+      if (saved) setBody(saved);
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [draftStorageKey]);
+
+  const handleBodyChange = useCallback(
+    (nextVal) => {
+      setBody(nextVal);
+      if (!draftStorageKey || typeof window === "undefined") return;
+      try {
+        if (nextVal) {
+          window.sessionStorage.setItem(draftStorageKey, nextVal);
+        } else {
+          window.sessionStorage.removeItem(draftStorageKey);
+        }
+      } catch {
+        // ignore storage restrictions
+      }
+    },
+    [draftStorageKey],
+  );
 
   useEffect(() => {
     setResolvedRequestId(requestId || "");
+    setResolvedVideoId(videoId || "");
     setResolvedIsOwner(Boolean(isOwner));
   }, [requestId, isOwner, videoId]);
 
@@ -177,7 +224,11 @@ function VideoCommentPoolInner({
       setLoadError("");
       setReviews(Array.isArray(j.reviews) ? j.reviews : []);
       if (j.isOwner !== undefined) setResolvedIsOwner(Boolean(j.isOwner));
-      if (j.bounty !== undefined) setBounty(j.bounty);
+      if (j.request?.videoId) setResolvedVideoId(j.request.videoId);
+      if (j.bounty !== undefined) {
+        setBounty(j.bounty);
+        if (j.bounty?.status === "settled") setPartialSettlement(null);
+      }
       if (j.request?.status) setRequestStatus(j.request.status);
       if (j.request?.reviewerTarget) setReviewerTarget(Number(j.request.reviewerTarget) || 10);
       setOrderDirty(false);
@@ -224,13 +275,13 @@ function VideoCommentPoolInner({
   }, [sessionUser?.id, loadPool]);
 
   const handleSignIn = useCallback(() => {
-    if (!HAS_PRIVY) {
+    if (!hasPrivy) {
       setNotice({ type: "error", text: "Sign-in is not configured in this environment." });
       return;
     }
     setNotice({ type: "", text: "" });
     openCommenterLogin();
-  }, [openCommenterLogin]);
+  }, [hasPrivy, openCommenterLogin]);
 
   const projectedPayoutCents = useMemo(() => {
     if (!bounty || !reviews.length) return [];
@@ -333,14 +384,14 @@ function VideoCommentPoolInner({
       }
 
       // Best-effort silent 1-click delegated Ed25519 mirror to Comment Protocol (zero wallet popups)
-      if (!isGuest && j.reviewId && privy?.authenticated && privy?.user?.id) {
+      if (!isGuest && canWriteProtocol && j.reviewId && privy?.authenticated && privy?.user?.id) {
         void (async () => {
           try {
             const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
             const accessToken = (await getAccessToken()) || "";
             const posted = await postReviewRequestComment({
               requestId: effectiveRequestId,
-              target: shareUrl ? { type: "url", id: shareUrl } : undefined,
+              target: canonicalProtocolTarget || undefined,
               body: clean,
               ownerId: privy.user.id,
               getAccessToken,
@@ -371,7 +422,7 @@ function VideoCommentPoolInner({
         })();
       }
 
-      setBody("");
+      handleBodyChange("");
       setShowRatings(false);
       setShowEmailPrompt(false);
       setNotice({
@@ -417,7 +468,7 @@ function VideoCommentPoolInner({
       // Best-effort silent 1-click ZK-verifiable Ed25519 vote mirror on Comment Protocol
       // Only mirror upvotes — un-upvoting locally must not cast a signed -1 downvote on-protocol
       const targetRev = reviews.find((r) => r.id === reviewId);
-      if (j.upvoted === true && targetRev?.protocolCommentId && privy?.authenticated && privy?.user?.id) {
+      if (canWriteProtocol && j.upvoted === true && targetRev?.protocolCommentId && privy?.authenticated && privy?.user?.id) {
         void (async () => {
           try {
             const getAccessToken = async () => (await privy.getAccessToken?.()) || null;
@@ -444,6 +495,10 @@ function VideoCommentPoolInner({
     bounty?.status === "settled" ||
     bounty?.status === "settlement_partial" ||
     bounty?.status === "settling";
+  const isPartialSettlement =
+    bounty?.status === "settlement_partial" ||
+    Boolean(partialSettlement && partialSettlement.remaining > 0);
+  const canTriggerSettle = bounty?.status !== "settled" && bounty?.status !== "settling";
 
   function moveReview(index, delta) {
     if (isSettlementLocked) return;
@@ -492,7 +547,7 @@ function VideoCommentPoolInner({
   }
 
   async function handleFinishCampaign() {
-    if (!effectiveRequestId || !reviews.length || isSettlementLocked) return;
+    if (!effectiveRequestId || !reviews.length || !canTriggerSettle) return;
     setFinishing(true);
     setNotice({ type: "", text: "" });
     try {
@@ -510,10 +565,23 @@ function VideoCommentPoolInner({
         setNotice({ type: "error", text: j.error || "Could not finish campaign." });
       } else {
         setOrderDirty(false);
-        setNotice({
-          type: "ok",
-          text: `Campaign finished! Distributed $${(Number(j.netPayoutCents || 0) / 100).toFixed(2)} USDC across ${j.winnerCount} winning commenter${j.winnerCount === 1 ? "" : "s"}.`,
-        });
+        const remaining = Number(j.remainingCount || 0);
+        const hasMore = Boolean(j.hasMore || remaining > 0);
+        const totalWinners = Number(j.winnerCount || 0);
+        if (hasMore) {
+          const paidCount = totalWinners > 0 ? Math.max(0, totalWinners - remaining) : 0;
+          setPartialSettlement({ paid: paidCount, total: totalWinners, remaining });
+          setNotice({
+            type: "ok",
+            text: `Payout batch sent: ${paidCount}${totalWinners ? ` of ${totalWinners}` : ""} winner${paidCount === 1 ? "" : "s"} paid, ${remaining} remaining. Click "Continue Payouts" to distribute the remaining payouts.`,
+          });
+        } else {
+          setPartialSettlement(null);
+          setNotice({
+            type: "ok",
+            text: `Campaign finished! Distributed $${(Number(j.netPayoutCents || 0) / 100).toFixed(2)} USDC across ${j.winnerCount} winning commenter${j.winnerCount === 1 ? "" : "s"}.`,
+          });
+        }
         await loadPool();
         onPoolChanged?.();
       }
@@ -581,8 +649,8 @@ function VideoCommentPoolInner({
       <div className={styles.body}>
         {activeTab === "embed" ? (
           <CommentProtocolEmbed
-            targetUrl={shareUrl}
-            shareUrl={shareUrl}
+            targetUrl={canonicalProtocolTarget?.id || shareUrl}
+            shareUrl={shareUrl || canonicalProtocolTarget?.id || ""}
             minHeight={400}
             title={`Comment Protocol discussion for ${videoTitle}`}
             onSwitchToPool={() => setActiveTab("pool")}
@@ -620,11 +688,38 @@ function VideoCommentPoolInner({
               ) : effectiveIsOwner ? (
                 <div className={styles.promptRow}>
                   <p className={styles.promptText}>
-                    <strong>Creator view:</strong> Share this link to gather feedback. Once comments
-                    arrive, reorder winners with <strong>▲ / ▼</strong> and click{" "}
-                    <strong>Finish Campaign</strong> to pay out the USDC pool.
+                    {isPartialSettlement ? (
+                      <>
+                        <strong>Settlement in progress:</strong>{" "}
+                        {partialSettlement?.total
+                          ? `${partialSettlement.paid} of ${partialSettlement.total} winners paid (${partialSettlement.remaining} remaining).`
+                          : "Some winner payouts are still pending or failed."}{" "}
+                        Click below to continue paying the remaining winners.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Creator view:</strong> Share this link to gather feedback. Once comments
+                        arrive, reorder winners with <strong>▲ / ▼</strong> and click{" "}
+                        <strong>Finish Campaign</strong> to pay out the USDC pool.
+                      </>
+                    )}
                   </p>
-                  {reviews.length > 0 && !isSettlementLocked ? (
+                  {isPartialSettlement ? (
+                    <div className={styles.creatorActions}>
+                      <button
+                        type="button"
+                        className={styles.primaryBtn}
+                        disabled={finishing || !canTriggerSettle}
+                        onClick={handleFinishCampaign}
+                      >
+                        {finishing
+                          ? "Continuing payouts…"
+                          : partialSettlement?.remaining
+                            ? `Continue Payouts (${partialSettlement.remaining} remaining)`
+                            : "Retry Failed Payouts"}
+                      </button>
+                    </div>
+                  ) : reviews.length > 0 && !isSettlementLocked ? (
                     <div className={styles.creatorActions}>
                       {orderDirty ? (
                         <button
@@ -670,7 +765,7 @@ function VideoCommentPoolInner({
                     aria-label="Write your video feedback comment"
                     className={styles.composerTextarea}
                     value={body}
-                    onChange={(e) => setBody(e.target.value)}
+                    onChange={(e) => handleBodyChange(e.target.value)}
                     placeholder="What caught your attention first? Where did pacing dip, and what single edit would make this video hit harder?"
                     maxLength={12000}
                   />
