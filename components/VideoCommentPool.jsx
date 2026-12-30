@@ -12,10 +12,14 @@ import {
 import { UsdcTipButton } from "@/components/UsdcTipButton";
 import { CommentProtocolEmbed } from "@/components/CommentProtocolEmbed";
 import { useSession } from "@/components/SessionContext";
+import { useAuthMode } from "@/components/AuthModeContext";
 import styles from "./VideoCommentPool.module.css";
 
 const DIMS = ["hook", "pacing", "clarity", "emotion", "conversion"];
-const HAS_PRIVY = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
+const HAS_PRIVY = Boolean(
+  (process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim() ||
+    (process.env.NEXT_PUBLIC_COMMENT_PROTOCOL_PRIVY_APP_ID || "").trim(),
+);
 
 function formatRelativeTime(iso) {
   if (!iso) return "";
@@ -30,19 +34,6 @@ function formatRelativeTime(iso) {
   const days = Math.floor(hrs / 24);
   if (days < 30) return `${days}d ago`;
   return new Date(ts).toLocaleDateString();
-}
-
-async function syncServerSession(payload) {
-  const res = await fetch("/api/auth/session", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    credentials: "include",
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || "Could not start session");
-  }
 }
 
 export function VideoCommentPool(props) {
@@ -85,7 +76,7 @@ function VideoCommentPoolInner({
   );
   const [loadError, setLoadError] = useState("");
   const { sessionUser, refreshSession } = useSession();
-  const [syncingAuth, setSyncingAuth] = useState(false);
+  const { openCommenterLogin, syncingGlobalAuth: syncingAuth } = useAuthMode();
 
   // Composer state
   const [body, setBody] = useState("");
@@ -109,7 +100,6 @@ function VideoCommentPoolInner({
   const [savingOrder, setSavingOrder] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [notice, setNotice] = useState({ type: "", text: "" });
-  const autoSyncRef = useRef("");
   const emailInputRef = useRef(null);
   const hydratedRequestIdRef = useRef(
     Array.isArray(initialReviews) && requestId ? requestId : "",
@@ -222,70 +212,25 @@ function VideoCommentPoolInner({
     void loadPool();
   }, [effectiveRequestId, loadPool]);
 
-  // Auto-sync Privy auth into RMV server session if user signs in here
-  const privyUserId = privy?.user?.id || "";
+  // Refresh comment pool state once global Privy sign-in populates sessionUser
+  const prevSessionUserIdRef = useRef(sessionUser?.id || "");
   useEffect(() => {
-    if (!HAS_PRIVY || !privy || sessionUser?.id) return;
-    if (!privy.ready || !privy.authenticated || !privyUserId) return;
-    if (autoSyncRef.current === privyUserId) return;
-    autoSyncRef.current = privyUserId;
+    const nextId = sessionUser?.id || "";
+    if (nextId && nextId !== prevSessionUserIdRef.current) {
+      setShowEmailPrompt(false);
+      void loadPool();
+    }
+    prevSessionUserIdRef.current = nextId;
+  }, [sessionUser?.id, loadPool]);
 
-    let cancelled = false;
-    setSyncingAuth(true);
-    (async () => {
-      try {
-        const accessToken = (await privy.getAccessToken?.()) || "";
-        await syncServerSession({
-          privyUserId,
-          email: privy.user?.email?.address || privy.user?.google?.email || "",
-          wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
-          accessToken,
-        });
-        if (!cancelled) {
-          await refreshSession();
-          setShowEmailPrompt(false);
-          await loadPool();
-        }
-      } catch {
-        // ignore silent sync failures
-      } finally {
-        if (!cancelled) setSyncingAuth(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [privy, sessionUser?.id, privyUserId, solanaWallets, refreshSession, loadPool]);
-
-  const handleSignIn = useCallback(async () => {
-    if (!HAS_PRIVY || !privy) {
+  const handleSignIn = useCallback(() => {
+    if (!HAS_PRIVY) {
       setNotice({ type: "error", text: "Sign-in is not configured in this environment." });
       return;
     }
     setNotice({ type: "", text: "" });
-    try {
-      if (privy.authenticated && privy.user?.id) {
-        setSyncingAuth(true);
-        const accessToken = (await privy.getAccessToken?.()) || "";
-        await syncServerSession({
-          privyUserId: privy.user.id,
-          email: privy.user?.email?.address || privy.user?.google?.email || "",
-          wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
-          accessToken,
-        });
-        await refreshSession();
-        setShowEmailPrompt(false);
-        await loadPool();
-        setSyncingAuth(false);
-        return;
-      }
-      await privy.login();
-    } catch (e) {
-      setSyncingAuth(false);
-      setNotice({ type: "error", text: e?.message || "Could not open sign-in." });
-    }
-  }, [privy, solanaWallets, refreshSession, loadPool]);
+    openCommenterLogin();
+  }, [openCommenterLogin]);
 
   const projectedPayoutCents = useMemo(() => {
     if (!bounty || !reviews.length) return [];

@@ -5,8 +5,10 @@ import { ensureUser } from "@/lib/db/repositories";
 import {
   fetchVerifiedPrivyUser,
   getClaimSubject,
+  isCommenterPrivyConfigured,
+  isCommenterPrivyServerVerificationConfigured,
   isPrivyServerVerificationConfigured,
-  verifyPrivyAccessToken,
+  verifyPrivyAccessTokenWithSource,
 } from "@/lib/auth/privy";
 import { checkRateLimitAsync } from "@/lib/security/rateLimit";
 import { parseJsonBody, rateLimitKey } from "@/lib/api/helpers";
@@ -14,6 +16,7 @@ import { resolveSingleCommentProtocolHandle } from "@/lib/commentProtocol/handle
 
 const schema = z.object({
   privyUserId: z.string().min(3).max(200).optional(),
+  privyRole: z.enum(["creator", "commenter"]).optional().default("creator"),
   email: z.string().max(320).optional().default(""),
   wallet: z.string().max(128).optional().default(""),
   accessToken: z.string().max(8192).optional(),
@@ -27,6 +30,7 @@ export async function POST(req) {
   const parsed = await parseJsonBody(req, schema);
   if (!parsed.ok) return parsed.response;
   const payload = parsed.data;
+  const preferredRole = payload.privyRole || "creator";
 
   const isProd = process.env.NODE_ENV === "production";
   const explicitStrict = process.env.REQUIRE_PRIVY_SERVER_VERIFICATION === "true";
@@ -38,15 +42,28 @@ export async function POST(req) {
   let resolvedWallet = "";
 
   if (requireVerification) {
+    if (
+      preferredRole === "commenter" &&
+      isCommenterPrivyConfigured() &&
+      !isCommenterPrivyServerVerificationConfigured()
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Commenter sign-in server secret (COMMENT_PROTOCOL_PRIVY_APP_SECRET) is not configured.",
+        },
+        { status: 503 },
+      );
+    }
     if (!serverConfigured) {
       return NextResponse.json(
         { error: "Server authentication is not configured." },
         { status: 503 },
       );
     }
-    const claims = await verifyPrivyAccessToken(payload.accessToken);
-    const subject = getClaimSubject(claims);
-    if (!claims || !subject) {
+    const verified = await verifyPrivyAccessTokenWithSource(payload.accessToken, preferredRole);
+    const subject = getClaimSubject(verified?.claims);
+    if (!verified?.claims || !subject) {
       return NextResponse.json(
         { error: "Invalid or expired Privy access token." },
         { status: 401 },
@@ -60,7 +77,7 @@ export async function POST(req) {
     // Strictly rely on Privy's authoritative user record — NEVER fall back to client-supplied email/wallet
     let verifiedProfile = null;
     try {
-      verifiedProfile = await fetchVerifiedPrivyUser(subject);
+      verifiedProfile = await fetchVerifiedPrivyUser(subject, verified.source);
     } catch {
       verifiedProfile = null;
     }

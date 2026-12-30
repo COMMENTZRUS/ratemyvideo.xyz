@@ -14,14 +14,15 @@ import { ProtocolShowcase } from "@/components/ProtocolShowcase";
 import { CreateVideoLinkWizard } from "@/components/CreateVideoLinkWizard";
 import { SiteHeader } from "@/components/SiteHeader";
 import { useSession } from "@/components/SessionContext";
-import { TABS, createServerSession } from "@/components/dashboard/dashboardConstants";
+import { useAuthMode } from "@/components/AuthModeContext";
+import { TABS } from "@/components/dashboard/dashboardConstants";
 import { MyVideosTab } from "@/components/dashboard/MyVideosTab";
 import { RequestsAndAbTab } from "@/components/dashboard/RequestsAndAbTab";
 import { ReviewQueueTab } from "@/components/dashboard/ReviewQueueTab";
 import { ReportModal } from "@/components/dashboard/ReportModal";
 
 export function DashboardClient() {
-  const hasPrivy = Boolean((process.env.NEXT_PUBLIC_PRIVY_APP_ID || "").trim());
+  const { hasPrivy } = useAuthMode();
   if (!hasPrivy) {
     return (
       <div className="dashboard">
@@ -51,13 +52,15 @@ function DashboardInner() {
   const {
     sessionUser,
     loading,
-    refreshSession: loadSession,
     setSessionUser,
   } = useSession();
-  const [syncingSession, setSyncingSession] = useState(false);
+  const {
+    syncingGlobalAuth: syncingSession,
+    openCreatorLogin,
+    resetAuthRole,
+  } = useAuthMode();
   const [msg, setMsg] = useState({ type: "", text: "" });
   const toastTimerRef = useRef(null);
-  const autoSyncTriedRef = useRef("");
   const loadedTabGroupsRef = useRef(new Set());
 
   const [videos, setVideos] = useState([]);
@@ -180,76 +183,9 @@ function DashboardInner() {
     void ensureTabLoaded(activeTab);
   }, [sessionUserId, activeTab, ensureTabLoaded]);
 
-  // Automatically sync Privy login -> RMV server session
-  const privyUserId = privy.user?.id || "";
-  useEffect(() => {
-    if (loading || sessionUserId) return;
-    if (!privy.ready || !privy.authenticated || !privyUserId) return;
-    if (autoSyncTriedRef.current === privyUserId) return;
-    autoSyncTriedRef.current = privyUserId;
-
-    let cancelled = false;
-    setSyncingSession(true);
-    (async () => {
-      try {
-        const accessToken = (await privy.getAccessToken?.()) || "";
-        await createServerSession({
-          privyUserId,
-          email: privy.user?.email?.address || privy.user?.google?.email || "",
-          wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
-          accessToken,
-        });
-        if (!cancelled) {
-          await loadSession();
-          flash("ok", "Signed in and ready.");
-        }
-      } catch (e) {
-        if (!cancelled) {
-          flash("error", e?.message || "Could not connect server session.");
-        }
-      } finally {
-        if (!cancelled) setSyncingSession(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    loading,
-    sessionUserId,
-    privy.ready,
-    privy.authenticated,
-    privyUserId,
-    privy,
-    solanaWallets,
-    loadSession,
-    flash,
-  ]);
-
-  async function handleSignIn() {
+  function handleSignIn() {
     flash("", "");
-    try {
-      if (privy.authenticated && privy.user?.id) {
-        autoSyncTriedRef.current = "";
-        setSyncingSession(true);
-        const accessToken = (await privy.getAccessToken?.()) || "";
-        await createServerSession({
-          privyUserId: privy.user.id,
-          email: privy.user.email?.address || privy.user.google?.email || "",
-          wallet: solanaWallets[0]?.address || privy.user.wallet?.address || "",
-          accessToken,
-        });
-        await loadSession();
-        flash("ok", "Connected.");
-        setSyncingSession(false);
-        return;
-      }
-      await privy.login();
-    } catch (e) {
-      setSyncingSession(false);
-      flash("error", e?.message || "Sign-in cancelled or failed.");
-    }
+    openCreatorLogin();
   }
 
   async function handleLogout() {
@@ -260,7 +196,7 @@ function DashboardInner() {
     } catch {
       // continue clearing local state
     }
-    autoSyncTriedRef.current = "";
+    resetAuthRole();
     setSessionUser(null);
     setVideos([]);
     setMyRequests([]);

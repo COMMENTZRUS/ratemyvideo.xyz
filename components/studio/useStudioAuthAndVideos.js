@@ -2,25 +2,27 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clearWebDelegatedSession } from "@commentzrus/protocol-sdk/browser";
-import { createServerSession } from "@/components/studio/studioConstants";
 import { useSession } from "@/components/SessionContext";
+import { useAuthMode } from "@/components/AuthModeContext";
 
-export function useStudioAuthAndVideos({ hasPrivy, privy, solanaWallets, onVideoDeleted }) {
+export function useStudioAuthAndVideos({ hasPrivy, privy, onVideoDeleted }) {
   const toastTimerRef = useRef(null);
-  const autoSyncRef = useRef("");
   const signinPromptedRef = useRef(false);
 
   const {
     sessionUser,
-    loading: sessionLoading,
-    refreshSession: loadSession,
     setSessionUser,
   } = useSession();
+  const {
+    syncingGlobalAuth,
+    openCreatorLogin,
+    openCommenterLogin,
+    resetAuthRole,
+  } = useAuthMode();
 
   const [view, setView] = useState("post");
   const [toast, setToast] = useState({ type: "", text: "" });
   const [copiedKey, setCopiedKey] = useState("");
-  const [syncingAuth, setSyncingAuth] = useState(false);
   const [myVideos, setMyVideos] = useState([]);
   const [discoverVideos, setDiscoverVideos] = useState([]);
   const [discoverLoading, setDiscoverLoading] = useState(true);
@@ -109,68 +111,13 @@ export function useStudioAuthAndVideos({ hasPrivy, privy, solanaWallets, onVideo
     void refreshMyVideos();
   }, [sessionUserId, refreshMyVideos]);
 
-  // Silently sync Privy authentication -> RMV server session
-  const privyUserId = privy?.user?.id || "";
-  useEffect(() => {
-    if (!hasPrivy || !privy || sessionLoading || sessionUserId) return;
-    if (!privy.ready || !privy.authenticated || !privyUserId) return;
-    if (autoSyncRef.current === privyUserId) return;
-    autoSyncRef.current = privyUserId;
-
-    let cancelled = false;
-    setSyncingAuth(true);
-    (async () => {
-      try {
-        const accessToken = (await privy.getAccessToken?.()) || "";
-        await createServerSession({
-          privyUserId,
-          email: privy.user?.email?.address || privy.user?.google?.email || "",
-          wallet: solanaWallets[0]?.address || privy.user?.wallet?.address || "",
-          accessToken,
-        });
-        if (!cancelled) {
-          await loadSession();
-          flash("ok", "Signed in — you can publish right away.");
-        }
-      } catch (e) {
-        if (!cancelled) flash("error", e?.message || "Could not finish sign-in.");
-      } finally {
-        if (!cancelled) setSyncingAuth(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [hasPrivy, privy, sessionLoading, sessionUserId, privyUserId, solanaWallets, loadSession, flash]);
-
-  const handleSignIn = useCallback(async () => {
-    if (!hasPrivy || !privy) {
+  const handleSignIn = useCallback(() => {
+    if (!hasPrivy) {
       flash("error", "Sign-in is not configured in this environment.");
       return;
     }
-    try {
-      if (privy.authenticated && privy.user?.id) {
-        autoSyncRef.current = "";
-        setSyncingAuth(true);
-        const accessToken = (await privy.getAccessToken?.()) || "";
-        await createServerSession({
-          privyUserId: privy.user.id,
-          email: privy.user.email?.address || privy.user.google?.email || "",
-          wallet: solanaWallets[0]?.address || privy.user.wallet?.address || "",
-          accessToken,
-        });
-        await loadSession();
-        setSyncingAuth(false);
-        flash("ok", "Signed in.");
-        return;
-      }
-      await privy.login();
-    } catch (e) {
-      setSyncingAuth(false);
-      flash("error", e?.message || "Sign-in cancelled.");
-    }
-  }, [hasPrivy, privy, solanaWallets, loadSession, flash]);
+    openCreatorLogin();
+  }, [hasPrivy, openCreatorLogin, flash]);
 
   const handleSignOut = useCallback(async () => {
     clearWebDelegatedSession();
@@ -180,11 +127,11 @@ export function useStudioAuthAndVideos({ hasPrivy, privy, solanaWallets, onVideo
     } catch {
       // continue
     }
-    autoSyncRef.current = "";
+    resetAuthRole();
     setSessionUser(null);
     setMyVideos([]);
     flash("ok", "Signed out.");
-  }, [privy, flash]);
+  }, [privy, resetAuthRole, setSessionUser, flash]);
 
   const copyText = useCallback(
     async (key, value, label = "Link") => {
@@ -221,17 +168,21 @@ export function useStudioAuthAndVideos({ hasPrivy, privy, solanaWallets, onVideo
     if (requestedView === "watch" || requestedView === "mine" || requestedView === "post") {
       setView(requestedView);
     }
+    const signinParam = params.get("signin");
     if (
-      params.get("signin") === "1" &&
+      (signinParam === "1" || signinParam === "commenter") &&
       !signinPromptedRef.current &&
       hasPrivy &&
-      privy?.ready &&
-      !privy?.authenticated
+      !sessionUserId
     ) {
       signinPromptedRef.current = true;
-      privy.login?.();
+      if (signinParam === "commenter") {
+        openCommenterLogin();
+      } else {
+        openCreatorLogin();
+      }
     }
-  }, [hasPrivy, privy]);
+  }, [hasPrivy, sessionUserId, openCreatorLogin, openCommenterLogin]);
 
   return {
     view,
@@ -242,7 +193,7 @@ export function useStudioAuthAndVideos({ hasPrivy, privy, solanaWallets, onVideo
     copiedKey,
     copyText,
     sessionUser,
-    syncingAuth,
+    syncingAuth: syncingGlobalAuth,
     myVideos,
     myVideoIdSet,
     discoverVideos,
